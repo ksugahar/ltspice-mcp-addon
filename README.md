@@ -12,6 +12,25 @@ stay there.
 | `review_job` | After a run: what a batch's LTspice logs say together. Runs that wrote results although their log has an `ERROR:` line (a floating node), and `.meas` that failed in every run or in some. |
 | `knowhow` | Offline circuit know-how: ASC / CIR / Schemdraw conversion, node-name-invariant topology comparison, `.measure` log summaries, operation reading of a netlist, solver-neutral review gates, design seeds, SPICE simulator theory. `op="list"` names every op. |
 
+## Conversion between netlist, schematic and Schemdraw
+
+| From → to | MCP (`knowhow` op) | Command line / Python |
+|---|---|---|
+| netlist → LTspice `.asc` | `netlist_to_asc`, `netlist_to_sheet` | `ltspice-convert in.cir -o out.asc` |
+| `.asc` → netlist | `asc_to_netlist` | `ltspice-convert in.asc -o out.cir` |
+| netlist → Schemdraw script | `netlist_to_schemdraw` | `ltspice-convert in.cir -o out.py` |
+| Schemdraw script → netlist | not served (it runs the script as Python) | `ltspice-convert in.py -o out.cir` |
+
+A conversion keeps the circuit: `compare_topology` (or
+`ltspice-convert --check`) compares two netlists node-name-invariantly, so a
+round trip can be checked. `asc_to_netlist` uses LTspice's own `-netlist`
+when LTspice is installed and a pure-Python reader otherwise
+(`--use-ltspice` / `--no-ltspice` choose). Vendor symbols are found through
+`--asy-dir` or `LTSPICE_ASY_SEARCH_PATH`. Schemdraw needs the `schemdraw`
+extra. A generated Schemdraw script, when run (also by `ltspice-convert`
+on it), saves its drawing as a PDF in the working folder. Over MCP the tool
+writes no files: the converted text is in the reply.
+
 ## Install
 
 Not on PyPI. Install from a checkout; ltspice-mcp comes in as a dependency.
