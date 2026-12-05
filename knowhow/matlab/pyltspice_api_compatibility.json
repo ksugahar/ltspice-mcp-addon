@@ -1,0 +1,18 @@
+{
+  "schema": "ltspice-knowhow.matlab.pyltspice-parity.v1",
+  "reference": {"PyLTSpice": "6.0.1", "spicelib": "1.6.3"},
+  "complete": false,
+  "families": [
+    {"python": "RawRead", "matlab": "ltspice.RawRead", "backend": "native-matlab", "status": "partial"},
+    {"python": "RawWrite", "matlab": "ltspice.RawWrite", "backend": "native-matlab", "status": "partial"},
+    {"python": "Trace", "matlab": "ltspice.Trace", "backend": "native-matlab", "status": "covered"},
+    {"python": "SpiceEditor", "matlab": "ltspice.SpiceEditor", "backend": "native-matlab", "status": "partial"},
+    {"python": "SpiceCircuit", "matlab": "ltspice.SpiceCircuit", "backend": "native-matlab", "status": "partial"},
+    {"python": "AscEditor", "matlab": "ltspice.AscEditor", "backend": "native-matlab", "status": "partial"},
+    {"python": "SimRunner", "matlab": "ltspice.SimRunner", "backend": "native-matlab", "status": "partial"},
+    {"python": "RunTask", "matlab": "ltspice.RunTask", "backend": "native-matlab", "status": "partial"},
+    {"python": "SimCommander", "matlab": "ltspice.SimCommander", "backend": "native-matlab", "status": "partial"},
+    {"python": "LTspice", "matlab": "ltspice.LTspice", "backend": "native-matlab", "status": "partial"},
+    {"python": "LTSpiceLogReader", "matlab": "ltspice.LTSpiceLogReader", "backend": "native-matlab", "status": "partial"}
+  ]
+}

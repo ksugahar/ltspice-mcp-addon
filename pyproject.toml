@@ -1,0 +1,52 @@
+[project]
+name = "ltspice-mcp-addon"
+version = "0.1.0"
+description = "An add-on MCP server for ltspice-mcp: offline circuit know-how, pre-run deck checks and post-run job review, served beside ltspice-mcp."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "src/ltspice_knowhow/LICENSE-MIT"]
+requires-python = ">=3.11"
+keywords = ["mcp", "ltspice", "spice", "circuit-simulation", "ltspice-mcp", "add-on"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
+dependencies = [
+    # The add-on calls ltspice-mcp's public Python API (ltspice_mcp.api) and
+    # runs beside its server; numpy, spicelib and mcp come with it.
+    "ltspice-mcp>=0.8",
+    "mcp>=2.3,<3.0",
+    "numpy>=2.0",
+]
+
+[project.optional-dependencies]
+# Schemdraw conversion and Lcapy symbolic analysis in the knowhow tool.
+schemdraw = ["schemdraw>=0.18"]
+symbolic = ["lcapy>=1.0"]
+test = ["pytest>=8", "schemdraw>=0.18"]
+
+[project.urls]
+Repository = "https://github.com/ksugahar/ltspice-mcp-addon"
+"ltspice-mcp" = "https://github.com/cognitohazard/ltspice-mcp"
+
+[project.scripts]
+ltspice-mcp-addon = "ltspice_mcp_addon.server:main"
+ltspice-convert = "ltspice_knowhow.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ltspice_mcp_addon", "src/ltspice_knowhow"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "knowhow/tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 99
+# The know-how package came from another code base with its own style; its
+# own suite (knowhow/tests) checks it.
+extend-exclude = ["src/ltspice_knowhow", "knowhow"]

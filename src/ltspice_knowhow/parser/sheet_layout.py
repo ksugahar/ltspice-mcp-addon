@@ -1,0 +1,857 @@
+"""Place, wire and letter the parts of a schematic sheet.
+
+``draw_sheet`` takes parts whose symbol, nodes and text are known and returns
+where each part stands, the wires, the flags and the text windows. It works in
+three steps: parts go onto a coarse grid by simulated annealing, each net is
+routed on LTspice's 16-unit grid, and each net gets one name label where
+nothing else is drawn. It uses no random state but its own seeds, so one input
+always gives one drawing.
+
+A result is returned only when its wires, read back as LTspice joins them, give
+exactly the nodes asked for.
+"""
+from __future__ import annotations
+
+import heapq
+import math
+import random
+from dataclasses import dataclass, field
+from functools import lru_cache
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+Point = Tuple[int, int]
+Box = Tuple[int, int, int, int]
+
+GRID = 16
+TEXT_HEIGHT = 28
+_ASCENT = 18
+
+_TURN = {
+    'R0': lambda x, y: (x, y),
+    'R90': lambda x, y: (-y, x),
+    'R180': lambda x, y: (-x, -y),
+    'R270': lambda x, y: (y, -x),
+    'M0': lambda x, y: (-x, y),
+}
+_BACK = {'R0': 'R0', 'R90': 'R270', 'R180': 'R180', 'R270': 'R90', 'M0': 'M0'}
+# The justification that makes upright text start, or end, at its point.
+_STARTS = {'R0': 'Left', 'R90': 'VLeft', 'R180': 'Right', 'R270': 'VRight', 'M0': 'Right'}
+
+_TWO = ('R0', 'R90', 'R180', 'R270')
+_SIDED = ('R0', 'M0')
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A symbol at R0: its pins in netlist order, the side each faces, the box
+    it draws in, and the placements the layout may use."""
+
+    pins: Tuple[Point, ...]
+    faces: str
+    box: Box
+    turns: Tuple[str, ...] = _TWO
+    # Points no wire may stand on: pins the part leaves open.
+    closed: Tuple[Point, ...] = ()
+
+
+_RES = Shape(((16, 16), (16, 96)), 'UD', (0, 16, 32, 96))
+_CAP = Shape(((16, 0), (16, 64)), 'UD', (0, 0, 32, 64))
+_VOLT = Shape(((0, 16), (0, 96)), 'UD', (-32, 16, 32, 96))
+_CURR = Shape(((0, 0), (0, 80)), 'UD', (-32, 0, 32, 80))
+_BJT = Shape(((64, 0), (0, 48), (64, 96)), 'ULD', (0, 0, 64, 96), _SIDED)
+_MOS = Shape(((48, 0), (0, 80), (48, 96)), 'ULD', (0, 0, 48, 96), _SIDED)
+_MOS4 = Shape(((48, 0), (0, 80), (48, 96), (48, 48)), 'ULDR', (0, 0, 48, 96), _SIDED)
+_JFET = Shape(((48, 0), (0, 64), (48, 96)), 'ULD', (0, 0, 48, 96), _SIDED)
+_LINE = Shape(
+    ((-48, -16), (-48, 16), (48, -16), (48, 16)), 'LLRR', (-48, -16, 48, 16), ('R0',)
+)
+_CTRL = (-48, 16, 32, 96)
+_UOPAMP = Shape(
+    ((-32, 16), (-32, -16), (0, -32), (0, 32), (32, 0)), 'LLUDR', (-32, -32, 32, 32), ('R0',)
+)
+_LTOPAMP = Shape(
+    ((-32, 80), (-32, 48), (0, 32), (0, 96), (32, 64)), 'LLUDR', (-32, 32, 32, 96), ('R0',)
+)
+
+SHAPES: Dict[str, Shape] = {
+    'res': _RES, 'ind': _RES, 'ind2': _RES,
+    'cap': _CAP, 'polcap': _CAP,
+    'diode': _CAP, 'schottky': _CAP, 'zener': _CAP,
+    'voltage': _VOLT, 'h': _VOLT, 'bv': _VOLT,
+    'current': _CURR, 'f': _CURR, 'bi': _CURR,
+    'npn': _BJT, 'pnp': _BJT, 'nmos': _MOS, 'pmos': _MOS, 'njf': _JFET, 'pjf': _JFET,
+    'e': Shape(((0, 16), (0, 96), (-48, 32), (-48, 80)), 'UDLL', _CTRL, _SIDED),
+    'g': Shape(((0, 96), (0, 16), (-48, 32), (-48, 80)), 'DULL', _CTRL, _SIDED),
+    'sw': Shape(((0, 16), (0, 96), (-48, 80), (-48, 32)), 'UDLL', _CTRL, _SIDED),
+    'tline': _LINE, 'ltline': _LINE, 'nmos4': _MOS4, 'pmos4': _MOS4,
+    'opamp': Shape(((-32, 48), (-32, 80), (32, 64)), 'LLR', (-32, 32, 32, 96), ('R0',)),
+    'universalopamp2': _UOPAMP, 'lt1001': _LTOPAMP,
+}
+
+_STEP = {'U': (0, -1), 'D': (0, 1), 'L': (-1, 0), 'R': (1, 0)}
+
+
+@dataclass(frozen=True)
+class Part:
+    """One part to draw. ``nodes`` follow the shape's pins; ground is ``0``."""
+
+    shape: Shape
+    nodes: Tuple[str, ...]
+    name: str
+    value: str
+    source: bool = False
+
+
+@dataclass
+class Placed:
+    x: int = 0
+    y: int = 0
+    turn: str = 'R0'
+    windows: List[str] = field(default_factory=list)
+
+
+@dataclass
+class Drawing:
+    parts: List[Placed]
+    wires: List[Tuple[int, int, int, int]]
+    flags: List[Tuple[int, int, str]]
+    bounds: Box
+    labelled: int = 0
+    crossings: int = 0
+
+
+def text_width(text: str) -> int:
+    """A little more than the widest LTspice draws ``text`` at its usual size."""
+    wide = sum(1 for c in text if c in 'WM%@mw')
+    thin = sum(1 for c in text if c in " .,:;'!|iljI()[]{}f")
+    return 27 * wide + 11 * thin + 18 * (len(text) - wide - thin)
+
+
+def _turned(point: Point, turn: str) -> Point:
+    return _TURN[turn](*point)
+
+
+def _turned_box(box: Box, turn: str) -> Box:
+    (ax, ay), (bx, by) = _turned(box[:2], turn), _turned(box[2:], turn)
+    return min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)
+
+
+def _facing(part: Part, pin: int, turn: str) -> Point:
+    return _turned(_STEP[part.shape.faces[pin]], turn)
+
+
+def _join(boxes: Sequence[Box]) -> Box:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def _meet(a: Box, b: Box) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _moved(box: Box, x: int, y: int) -> Box:
+    return box[0] + x, box[1] + y, box[2] + x, box[3] + y
+
+
+# --- one part ---------------------------------------------------------------
+
+
+def _texts(part: Part, turn: str) -> List[Tuple[int, str, int, int]]:
+    """``(window, text, start x, middle y)`` for the name and the value, from
+    the part's origin."""
+    box = _turned_box(part.shape.box, turn)
+    flat = all(_facing(part, i, turn)[1] == 0 for i in range(len(part.nodes)))
+    out = []
+    rows = [(0, part.name), (3, part.value)]
+    if flat:
+        middle = (box[0] + box[2]) // 2
+        # A four-pin part may have grounds beside its corners.
+        off = 18 if len(part.nodes) == 2 else 44
+        for (number, text), y in zip(rows, (box[1] - off, box[3] + off)):
+            if text:
+                out.append((number, text, middle - text_width(text) // 2, y))
+        return out
+    if len(part.nodes) == 5:
+        # Beside the output, clear of the supply pins.
+        x = box[2] - 8
+        for (number, text), y in zip(rows, (box[1] - 16, box[3] + 16)):
+            if text:
+                out.append((number, text, x, y))
+        return out
+    if 'R' in part.shape.faces:
+        # Above and below, clear of a pin there and of its ground symbol.
+        for (number, text), y, side in zip(rows, (box[1] - 18, box[3] + 18), 'UD'):
+            if text:
+                taken = [_turned(p, turn)[0] for p, face in zip(part.shape.pins, part.shape.faces)
+                         if face == side]
+                middle = (box[0] + box[2]) // 2
+                out.append((number, text,
+                            max(taken) + 28 if taken else middle - text_width(text) // 2, y))
+        return out
+    centre = (box[1] + box[3]) // 2
+    for (number, text), y in zip(rows, (centre - 14, centre + 14)):
+        if not text:
+            continue
+        # A mirrored part has its control pins on the right.
+        x = box[0] - 10 - text_width(text) if turn == 'M0' else box[2] + 10
+        out.append((number, text, x, y))
+    return out
+
+
+def _text_box(x: int, y: int, text: str) -> Box:
+    return x, y - TEXT_HEIGHT // 2, x + text_width(text), y + TEXT_HEIGHT // 2
+
+
+def _windows(part: Part, turn: str) -> List[str]:
+    out = []
+    for number, _text, x, y in _texts(part, turn):
+        # Left text is set a line's middle on its point.
+        lx, ly = _turned((x, y), _BACK[turn])
+        out.append(f'WINDOW {number} {lx} {ly} {_STARTS[turn]} 2')
+    return out
+
+
+def _anchor(part: Part, turn: str) -> Point:
+    """The grid point a part is centred on."""
+    box = _turned_box(part.shape.box, turn)
+    ends = [_turned(p, turn) for p in part.shape.pins]
+    x = ends[0][0] if ends[0][0] == ends[-1][0] else (box[0] + box[2]) // 2
+    if len(ends) > 2 and ends[0][0] == ends[1][0]:
+        x = ends[0][0]
+    y = ends[0][1] if ends[0][1] == ends[-1][1] else (box[1] + box[3]) // 2
+    return GRID * round(x / GRID), GRID * round(y / GRID)
+
+
+def _extent(part: Part, turn: str) -> Box:
+    """What a part draws, from its anchor, its ground triangles included."""
+    boxes = [_turned_box(part.shape.box, turn)]
+    boxes += [_text_box(x, y, text) for _n, text, x, y in _texts(part, turn)]
+    for i, node in enumerate(part.nodes):
+        px, py = _turned(part.shape.pins[i], turn)
+        dx, dy = _facing(part, i, turn)
+        reach = 48 if node == '0' else GRID
+        boxes.append((min(px, px + dx * reach), min(py, py + dy * reach),
+                      max(px, px + dx * reach), max(py, py + dy * reach)))
+    ax, ay = _anchor(part, turn)
+    return _moved(_join(boxes), -ax, -ay)
+
+
+# --- placement --------------------------------------------------------------
+
+
+class _Placer:
+    """Simulated annealing of parts on a grid of cells."""
+
+    def __init__(self, parts: Sequence[Part], seed: int):
+        self.parts = parts
+        self.rng = random.Random(seed)
+        n = len(parts)
+        self.cols = max(2, math.ceil(math.sqrt(n * 1.7)))
+        self.rows = max(2, math.ceil(n / self.cols) + (1 if n > 3 else 0))
+        self.nets: Dict[str, List[Tuple[int, int]]] = {}
+        for i, part in enumerate(parts):
+            for pin, node in enumerate(part.nodes):
+                if node != '0':
+                    self.nets.setdefault(node, []).append((i, pin))
+        self.touching = [sorted({n for n in p.nodes if n != '0'}) for p in parts]
+        self.offsets = [
+            {t: self._pin_offsets(p, t) for t in p.shape.turns} for p in parts
+        ]
+        self.own = [
+            {t: self._preference(p, t) for t in p.shape.turns} for p in parts
+        ]
+
+    @staticmethod
+    def _pin_offsets(part: Part, turn: str) -> List[Tuple[float, float]]:
+        box = _turned_box(part.shape.box, turn)
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        out = []
+        for i, pin in enumerate(part.shape.pins):
+            px, py = _turned(pin, turn)
+            dx, dy = _facing(part, i, turn)
+            out.append(((px - cx) / 224 + dx * 0.15, (py - cy) / 192 + dy * 0.15))
+        return out
+
+    @staticmethod
+    def _preference(part: Part, turn: str) -> float:
+        cost = 0.0
+        for i, node in enumerate(part.nodes):
+            if node == '0':
+                # Ground belongs below.
+                cost += {1: 0.0, 0: 0.5, -1: 1.2}[_facing(part, i, turn)[1]]
+        if part.source and _facing(part, 0, turn) != (0, -1):
+            cost += 1.5
+        if len(part.nodes) == 2 and '0' in part.nodes and turn in ('R90', 'R270'):
+            cost += 0.8
+        if turn == 'M0':
+            cost += 0.1
+        return cost
+
+    def _net_cost(self, net: str) -> float:
+        xs, ys = [], []
+        for i, pin in self.nets[net]:
+            ox, oy = self.offsets[i][self.turn[i]][pin]
+            xs.append(self.cell[i][0] + ox)
+            ys.append(self.cell[i][1] + oy)
+        if len(xs) < 2:
+            return 0.0
+        # A net that is only just not straight costs a bend.
+        bend = 0.15 if min(max(xs) - min(xs), max(ys) - min(ys)) > 0.05 else 0.0
+        return (max(xs) - min(xs)) + (max(ys) - min(ys)) + bend
+
+    def _part_cost(self, i: int) -> float:
+        cost = self.own[i][self.turn[i]]
+        x, y = self.cell[i]
+        if self.parts[i].source:
+            cost += 0.3 * x
+        if '0' in self.parts[i].nodes:
+            cost += 0.05 * (self.rows - 1 - y)
+        return cost
+
+    def place(self) -> Tuple[List[Tuple[int, int]], List[str]]:
+        n = len(self.parts)
+        rng = self.rng
+        cells = [(c, r) for r in range(self.rows) for c in range(self.cols)]
+        self.cell = cells[:n]
+        self.turn = [min(p.shape.turns, key=lambda t, i=i: self.own[i][t])
+                     for i, p in enumerate(self.parts)]
+        at: Dict[Tuple[int, int], int] = {c: i for i, c in enumerate(self.cell)}
+        net_costs = {k: self._net_cost(k) for k in self.nets}
+        part_costs = {k: self._part_cost(k) for k in range(n)}
+        steps = min(30000, 1500 * n)
+        for step in range(steps):
+            heat = 2.5 * (0.004 ** (step / steps))
+            i = rng.randrange(n)
+            old_cell, old_turn = self.cell[i], self.turn[i]
+            if rng.random() < 0.35 and len(self.parts[i].shape.turns) > 1:
+                j = None
+                cell, turn = old_cell, rng.choice(self.parts[i].shape.turns)
+            else:
+                cell, turn = rng.choice(cells), old_turn
+                j = at.get(cell)
+                if j == i:
+                    continue
+            nets = set(self.touching[i])
+            if j is not None:
+                nets |= set(self.touching[j])
+            ordered = sorted(nets)
+            moved = [i] if j is None else [i, j]
+            before = sum([net_costs[k] for k in ordered]) + sum([part_costs[k] for k in moved])
+            self.cell[i], self.turn[i] = cell, turn
+            if j is not None:
+                self.cell[j] = old_cell
+            new_nets = [self._net_cost(k) for k in ordered]
+            new_parts = [self._part_cost(k) for k in moved]
+            after = sum(new_nets) + sum(new_parts)
+            if after <= before or rng.random() < math.exp((before - after) / heat):
+                net_costs.update(zip(ordered, new_nets))
+                part_costs.update(zip(moved, new_parts))
+                if cell != old_cell:
+                    at.pop(old_cell, None)
+                    at[cell] = i
+                    if j is not None:
+                        at[old_cell] = j
+            else:
+                self.cell[i], self.turn[i] = old_cell, old_turn
+                if j is not None:
+                    self.cell[j] = cell
+        return self.cell, self.turn
+
+
+def _coordinates(parts: Sequence[Part], cells: Sequence[Tuple[int, int]],
+                 turns: Sequence[str], gap: int) -> List[Placed]:
+    extents = [_extent(p, t) for p, t in zip(parts, turns)]
+
+    def centres(axis: int) -> Dict[int, int]:
+        lines = sorted({c[axis] for c in cells})
+        out: Dict[int, int] = {}
+        edge = 0
+        for line in lines:
+            mine = [e for e, c in zip(extents, cells) if c[axis] == line]
+            low = max(-e[axis] for e in mine)
+            high = max(e[axis + 2] for e in mine)
+            out[line] = GRID * math.ceil((edge + low) / GRID)
+            edge = out[line] + high + gap
+        return out
+
+    xs, ys = centres(0), centres(1)
+    placed = []
+    for part, (c, r), turn in zip(parts, cells, turns):
+        ax, ay = _anchor(part, turn)
+        placed.append(Placed(xs[c] - ax, ys[r] - ay, turn, _windows(part, turn)))
+    return placed
+
+
+# --- routing ----------------------------------------------------------------
+
+
+class _Router:
+    """Wires nets one at a time on the grid, keeping clear of what is drawn."""
+
+    CROSSING = 12
+    RECROSSING = 60
+    BEND = 3
+
+    def __init__(self, parts: Sequence[Part], placed: Sequence[Placed]):
+        self.bodies: List[Box] = []
+        self.letters: List[Box] = []
+        self.pin_net: Dict[Point, str] = {}
+        self.exit: Dict[Point, Set[Point]] = {}
+        self.nets: Dict[str, List[Point]] = {}
+        self.wires: List[Tuple[int, int, int, int]] = []
+        self.flags: List[Tuple[int, int, str]] = []
+        self.clash = False
+        self.crossing = self.CROSSING
+        grounds: List[Tuple[Point, Point]] = []
+        closed: Set[Point] = set()
+        for part, at in zip(parts, placed):
+            self.bodies.append(_moved(_turned_box(part.shape.box, at.turn), at.x, at.y))
+            for _n, text, x, y in _texts(part, at.turn):
+                self.letters.append(_text_box(at.x + x, at.y + y, text))
+            for point in part.shape.closed:
+                px, py = _turned(point, at.turn)
+                closed.add((at.x + px, at.y + py))
+            for i, node in enumerate(part.nodes):
+                px, py = _turned(part.shape.pins[i], at.turn)
+                pin = (at.x + px, at.y + py)
+                face = _facing(part, i, at.turn)
+                if self.pin_net.setdefault(pin, node) != node:
+                    self.clash = True
+                self.exit.setdefault(pin, set()).add((pin[0] + face[0] * GRID,
+                                                      pin[1] + face[1] * GRID))
+                if node == '0':
+                    grounds.append((pin, face))
+                elif pin not in self.nets.setdefault(node, []):
+                    self.nets[node].append(pin)
+        everything = self.bodies + self.letters
+        low = _join(everything)
+        self.area = (GRID * ((low[0] - 160) // GRID), GRID * ((low[1] - 160) // GRID),
+                     GRID * ((low[2] + 160) // GRID), GRID * ((low[3] + 160) // GRID))
+        self.blocked: Set[Point] = set(closed)
+        for box in self.bodies:
+            self._block(box, 0)
+        for box in self.letters:
+            self._block(box, 7)
+        # Which nets stand on a point: net -> the ways its wires leave it.
+        self.used: Dict[Point, Dict[str, Set[Point]]] = {}
+        for (px, py), (dx, dy) in sorted(set(grounds)):
+            end = (px + dx * GRID, py + dy * GRID)
+            self.wires.append((px, py, *end))
+            self.flags.append((*end, '0'))
+            self._occupy('0', [(px, py), end])
+            triangle = _join([(end[0] - 18 * abs(dy), end[1] - 18 * abs(dx),
+                               end[0] + 18 * abs(dy), end[1] + 18 * abs(dx)),
+                              (min(end[0], end[0] + 18 * dx), min(end[1], end[1] + 18 * dy),
+                               max(end[0], end[0] + 18 * dx), max(end[1], end[1] + 18 * dy))])
+            self.letters.append(triangle)
+            self._block(triangle, 4)
+        self.segments: Dict[str, Set[Tuple[Point, Point]]] = {}
+        # Keep the point in front of every pin for its own net.
+        self.kept: Dict[Point, str] = {}
+        for pin, outs in self.exit.items():
+            for out in outs:
+                self.kept.setdefault(out, self.pin_net[pin])
+
+    def _block(self, box: Box, margin: int) -> None:
+        x0, y0, x1, y1 = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
+        for x in range(GRID * math.ceil(x0 / GRID), x1 + 1, GRID):
+            for y in range(GRID * math.ceil(y0 / GRID), y1 + 1, GRID):
+                self.blocked.add((x, y))
+
+    def _occupy(self, net: str, path: Sequence[Point]) -> None:
+        for a, b in zip(path, path[1:]):
+            step = (b[0] - a[0], b[1] - a[1])
+            self.used.setdefault(a, {}).setdefault(net, set()).add(step)
+            self.used.setdefault(b, {}).setdefault(net, set()).add((-step[0], -step[1]))
+
+    def _free(self, net: str, point: Point, step: Point) -> Optional[int]:
+        """Cost of arriving at ``point`` by ``step``, or None when it may not."""
+        pin = self.pin_net.get(point)
+        if pin is not None:
+            if pin != net:
+                return None
+            came = (point[0] - step[0], point[1] - step[1])
+            return 0 if came in self.exit[point] else None
+        if point in self.blocked:
+            return None
+        if not (self.area[0] <= point[0] <= self.area[2]
+                and self.area[1] <= point[1] <= self.area[3]):
+            return None
+        if self.kept.get(point, net) != net:
+            return None
+        cost = 0
+        for other, ways in self.used.get(point, {}).items():
+            if other == net:
+                continue
+            # A straight run may be crossed squarely, and nothing else.
+            if len(ways) != 2 or sum(w[0] for w in ways) or sum(w[1] for w in ways):
+                return None
+            if step in ways:
+                return None
+            cost += self.crossing
+        return cost
+
+    def _reach(self, net: str, tree: Set[Point], goals: Set[Point]) -> Optional[List[Point]]:
+        heap: List[Tuple[int, int, Point, Point]] = []
+        best: Dict[Tuple[Point, Point], int] = {}
+        back: Dict[Tuple[Point, Point], Tuple[Point, Point]] = {}
+        count = 0
+        # The way still to go is at least the distance to the goals' box.
+        left, right = min(g[0] for g in goals), max(g[0] for g in goals)
+        top, bottom = min(g[1] for g in goals), max(g[1] for g in goals)
+
+        def ahead(p: Point) -> int:
+            return (max(left - p[0], 0, p[0] - right) + max(top - p[1], 0, p[1] - bottom)) // GRID
+
+        for start in sorted(tree):
+            if any(o != net for o in self.used.get(start, {})):
+                continue  # joining at a crossing would join both nets
+            heapq.heappush(heap, (ahead(start), count, start, (0, 0)))
+            best[(start, (0, 0))] = 0
+            count += 1
+        while heap:
+            guess, _c, point, way = heapq.heappop(heap)
+            cost = best[(point, way)]
+            if guess > cost + ahead(point):
+                continue
+            if point in goals:
+                path = [point]
+                state = (point, way)
+                while state in back:
+                    state = back[state]
+                    path.append(state[0])
+                return path[::-1]
+            if point in self.pin_net and point not in tree:
+                continue
+            crossing = way != (0, 0) and any(o != net for o in self.used.get(point, {}))
+            for unit in _STEP.values():
+                step = (unit[0] * GRID, unit[1] * GRID)
+                if step == (-way[0], -way[1]) and way != (0, 0):
+                    continue
+                if crossing and step != way:
+                    continue
+                to = (point[0] + step[0], point[1] + step[1])
+                if point in self.exit and to not in self.exit[point]:
+                    continue
+                if to in tree and to not in goals:
+                    continue
+                extra = self._free(net, to, step)
+                if extra is None:
+                    continue
+                total = cost + 1 + extra + (self.BEND if way not in ((0, 0), step) else 0)
+                key = (to, step)
+                if total < best.get(key, 1 << 30):
+                    best[key] = total
+                    back[key] = (point, way)
+                    heapq.heappush(heap, (total + ahead(to), count, to, step))
+                    count += 1
+        return None
+
+    def route(self) -> Dict[str, List[Set[Point]]]:
+        """Wire every net; each net's pins by the group its wires joined."""
+        def span(net: str) -> int:
+            pins = self.nets[net]
+            return (max(p[0] for p in pins) - min(p[0] for p in pins)
+                    + max(p[1] for p in pins) - min(p[1] for p in pins))
+
+        groups: Dict[str, List[Set[Point]]] = {}
+        order = sorted(self.nets, key=lambda n: (span(n), n))
+        for net in order:
+            groups[net] = self._wire(net)
+        return groups
+
+    def rewire(self, groups: Dict[str, List[Set[Point]]]) -> None:
+        """Take crossings away: a net wired early did not know of the ones
+        wired after it."""
+        self.crossing = self.RECROSSING
+        for _ in range(4):
+            before = self.crossings()
+            for net in reversed(groups):
+                if not any(net in nets and len(nets) > 1 for nets in self.used.values()):
+                    continue
+                self._rewire(net, groups)
+            if self.crossings() in (0, before):
+                break
+
+    def crossings(self) -> int:
+        return sum(1 for nets in self.used.values() if len(nets) > 1)
+
+    def _rewire(self, net: str, groups: Dict[str, List[Set[Point]]]) -> None:
+        """Wire ``net`` again around the others; keep it when it is no worse."""
+        def cost() -> Tuple[int, int, int]:
+            return (len(groups[net]), self.crossings(), len(self.segments.get(net, ())))
+
+        was = cost()
+        kept_used = {p: set(nets[net]) for p, nets in self.used.items() if net in nets}
+        kept_steps = self.segments.pop(net, None)
+        kept_groups = groups[net]
+        self._unwire(net)
+        groups[net] = self._wire(net)
+        if cost() <= was:
+            return
+        self._unwire(net)
+        groups[net] = kept_groups
+        for point, ways in kept_used.items():
+            self.used.setdefault(point, {})[net] = ways
+        if kept_steps is not None:
+            self.segments[net] = kept_steps
+        else:
+            self.segments.pop(net, None)
+
+    def _unwire(self, net: str) -> None:
+        for point in [p for p, nets in self.used.items() if net in nets]:
+            del self.used[point][net]
+            if not self.used[point]:
+                del self.used[point]
+
+    def _wire(self, net: str) -> List[Set[Point]]:
+        """Wire the pins of one net."""
+        left = [{p} for p in sorted(self.nets[net])]
+        done: List[Set[Point]] = []
+        while left:
+            tree = left.pop(0)
+            while left:
+                goals = set().union(*left)
+                path = self._reach(net, tree, goals)
+                if path is None:
+                    break
+                self._occupy(net, path)
+                for a, b in zip(path, path[1:]):
+                    self.segments.setdefault(net, set()).add((min(a, b), max(a, b)))
+                for group in [g for g in left if path[-1] in g]:
+                    left.remove(group)
+                    tree |= group
+                tree |= set(path)
+            done.append(tree)
+        return done
+
+    # --- labels -------------------------------------------------------------
+
+    def _label_box(self, x: int, y: int, step: Point, text: str) -> Box:
+        wide, high = text_width(text), TEXT_HEIGHT // 2
+        if step == (1, 0):
+            return x, y - high, x + wide, y + high
+        if step == (-1, 0):
+            return x - wide, y - high, x, y + high
+        if step == (0, -1):
+            return x - high, y - wide, x + high, y
+        return x - high, y, x + high, y + wide
+
+    def _clear(self, box: Box, net: str, own: Set[Point]) -> bool:
+        if any(_meet(box, b) for b in self.bodies) or any(_meet(box, b) for b in self.letters):
+            return False
+        for x in range(GRID * math.ceil((box[0] - 4) / GRID), box[2] + 5, GRID):
+            for y in range(GRID * math.ceil((box[1] - 4) / GRID), box[3] + 5, GRID):
+                point = (x, y)
+                if point in own:
+                    continue
+                if point in self.used or point in self.pin_net:
+                    return False
+        return True
+
+    def label(self, net: str, group: Set[Point]) -> bool:
+        """Name one wired group of ``net`` with a label on a short wire."""
+        order = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+        lone = len(group) == 1
+        for reach in (1, 2, 3, 4):
+            for unit in order:
+                for x, y in sorted(group):
+                    point = (x, y)
+                    if any(o != net for o in self.used.get(point, {})):
+                        continue
+                    step = (unit[0] * GRID, unit[1] * GRID)
+                    if step in self.used.get(point, {}).get(net, set()):
+                        continue
+                    path = [point]
+                    for _ in range(reach):
+                        path.append((path[-1][0] + step[0], path[-1][1] + step[1]))
+                    if point in self.exit and path[1] not in self.exit[point]:
+                        continue
+                    if point in self.pin_net and not lone and len(self.exit[point]) == 1:
+                        continue
+                    if any(p in self.used or p in self.pin_net
+                           or self._free(net, p, step) is None for p in path[1:]):
+                        continue
+                    end = path[-1]
+                    if not self._clear(self._label_box(*end, unit, net), net, set(path)):
+                        continue
+                    self._occupy(net, path)
+                    for a, b in zip(path, path[1:]):
+                        self.segments.setdefault(net, set()).add((min(a, b), max(a, b)))
+                    self.letters.append(self._label_box(*end, unit, net))
+                    self.flags.append((*end, net))
+                    self._block(self.letters[-1], 4)
+                    return True
+        return False
+
+    def straight_wires(self) -> None:
+        """The routed steps as whole wires, broken where three or more meet."""
+        for net in sorted(self.segments):
+            steps = self.segments[net]
+            degree: Dict[Point, List[Point]] = {}
+            for a, b in steps:
+                degree.setdefault(a, []).append(b)
+                degree.setdefault(b, []).append(a)
+
+            def passes(p: Point) -> bool:
+                near = degree[p]
+                return (len(near) == 2 and p not in self.pin_net
+                        and near[0][0] + near[1][0] == 2 * p[0]
+                        and near[0][1] + near[1][1] == 2 * p[1])
+
+            seen: Set[Tuple[Point, Point]] = set()
+            for p in sorted(degree):
+                if passes(p):
+                    continue
+                for q in sorted(degree[p]):
+                    if (min(p, q), max(p, q)) in seen:
+                        continue
+                    last, now = p, q
+                    seen.add((min(p, q), max(p, q)))
+                    while passes(now):
+                        onward = next(n for n in degree[now] if n != last)
+                        last, now = now, onward
+                        seen.add((min(last, now), max(last, now)))
+                    self.wires.append((*p, *now))
+
+
+# --- checking ---------------------------------------------------------------
+
+
+def _on(p: Point, wire: Tuple[int, int, int, int]) -> bool:
+    x0, y0, x1, y1 = wire
+    if x0 == x1 == p[0]:
+        return min(y0, y1) <= p[1] <= max(y0, y1)
+    return y0 == y1 == p[1] and min(x0, x1) <= p[0] <= max(x0, x1)
+
+
+def same_nodes(pins: Dict[Point, str], wires: Sequence[Tuple[int, int, int, int]],
+               flags: Sequence[Tuple[int, int, str]],
+               parts: Sequence[Sequence[Point]] = ()) -> bool:
+    """Whether the sheet joins its pins into exactly the nodes asked for."""
+    points = set(pins) | {(x, y) for x, y, _n in flags}
+    for x0, y0, x1, y1 in wires:
+        points |= {(x0, y0), (x1, y1)}
+    root: Dict[object, object] = {p: p for p in points}
+    root.update({('name', n): ('name', n) for _x, _y, n in flags})
+
+    def find(a: object) -> object:
+        while root[a] != a:
+            root[a] = root[root[a]]
+            a = root[a]
+        return a
+
+    for wire in wires:
+        # LTspice leaves out a wire straight between two pins of one part.
+        for ends in parts:
+            if wire[:2] in ends and wire[2:] in ends:
+                return False
+        first: Optional[Point] = None
+        for p in points:
+            if _on(p, wire):
+                if first is None:
+                    first = p
+                else:
+                    root[find(p)] = find(first)
+    for x, y, name in flags:
+        root[find((x, y))] = find(('name', name))
+    nets: Dict[object, Set[str]] = {}
+    groups: Dict[str, Set[object]] = {}
+    for p, node in pins.items():
+        nets.setdefault(find(p), set()).add(node)
+        groups.setdefault(node, set()).add(find(p))
+    if any(len(n) > 1 for n in nets.values()) or any(len(g) > 1 for g in groups.values()):
+        return False
+    return all(find(('name', name)) in groups.get(name, set()) for _x, _y, name in flags)
+
+
+# --- the whole sheet --------------------------------------------------------
+
+
+@dataclass
+class _Draft:
+    """A sheet whose nets are wired and not yet labelled."""
+
+    placed: List[Placed]
+    router: _Router
+    groups: Dict[str, List[Set[Point]]]
+
+    def score(self) -> Tuple[int, int, int]:
+        return (sum(len(g) - 1 for g in self.groups.values()), self.router.crossings(),
+                sum(map(len, self.router.segments.values())))
+
+
+def _draft(parts: Sequence[Part], seed: int, gap: int) -> Optional[_Draft]:
+    cells, turns = _Placer(parts, seed).place()
+    placed = _coordinates(parts, cells, turns, gap)
+    router = _Router(parts, placed)
+    if router.clash:
+        return None
+    return _Draft(placed, router, router.route())
+
+
+def _finish(parts: Sequence[Part], draft: _Draft) -> Optional[Drawing]:
+    placed, router, groups = draft.placed, draft.router, draft.groups
+    labelled = 0
+    for net in sorted(groups, key=lambda n: (len(groups[n]) == 1, n)):
+        for group in groups[net]:
+            if not router.label(net, group):
+                return None
+        labelled += len(groups[net]) - 1
+    router.straight_wires()
+    crossings = sum(1 for nets in router.used.values() if len(nets) > 1)
+    part_pins = []
+    for part, at in zip(parts, placed):
+        part_pins.append([(at.x + x, at.y + y) for x, y in
+                          (_turned(p, at.turn) for p in part.shape.pins)])
+    if not same_nodes(router.pin_net, router.wires, router.flags, part_pins):
+        return None
+    bounds = _join(router.bodies + router.letters
+                   + [(min(w[0], w[2]), min(w[1], w[3]), max(w[0], w[2]), max(w[1], w[3]))
+                      for w in router.wires])
+    return Drawing(placed, router.wires, router.flags, bounds, labelled, crossings)
+
+
+def draw_sheet(parts: Sequence[Part]) -> Optional[Drawing]:
+    """The best of several drawings of ``parts``, or None when none came out."""
+    return _draw(tuple(parts))
+
+
+@lru_cache(maxsize=64)
+def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
+    best: Optional[Drawing] = None
+    best_score = 0.0
+    drafts: List[_Draft] = []
+    for seed in range(8 if len(parts) <= 14 else 6 if len(parts) <= 40 else 2):
+        if seed >= 3 and best is not None and not best.labelled and not best.crossings:
+            break
+        draft = _draft(parts, seed, gap=48 + 16 * (seed % 3))
+        if draft is None:
+            continue
+        if draft.router.crossings():
+            drafts.append(draft)
+            continue
+        drawing = _finish(parts, draft)
+        if drawing is None:
+            continue
+        length = sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in drawing.wires)
+        score = 1e6 * drawing.labelled + 1500 * drawing.crossings + length
+        if best is None or score < best_score:
+            best, best_score = drawing, score
+    if best is not None and not best.labelled:
+        return best
+    # Every drawing crossed itself: better the most promising ones.
+    drafts.sort(key=_Draft.score)
+    for rank, draft in enumerate(drafts):
+        # Rewiring a sheet of many parts takes seconds.
+        if rank >= (2 if len(parts) <= 14 or len(parts) > 40 else 1) and best is not None:
+            break
+        draft.router.rewire(draft.groups)
+        drawing = _finish(parts, draft)
+        if drawing is None:
+            continue
+        length = sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in drawing.wires)
+        score = 1e6 * drawing.labelled + 1500 * drawing.crossings + length
+        if best is None or score < best_score:
+            best, best_score = drawing, score
+    return best

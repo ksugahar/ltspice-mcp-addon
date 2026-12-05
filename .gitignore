@@ -1,0 +1,14 @@
+__pycache__/
+*.py[oc]
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info
+.venv
+.claude/
+.codex/
+AGENTS.md
+.mcp.json
+# Private know-how ops kept on one machine (see ltspice_knowhow/internal.py).
+internal/

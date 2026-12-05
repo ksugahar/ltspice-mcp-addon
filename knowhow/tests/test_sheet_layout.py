@@ -1,0 +1,120 @@
+"""A converted sheet is wired, keeps its circuit and draws nothing over another."""
+from __future__ import annotations
+
+import re
+import time
+
+import pytest
+
+from ltspice_knowhow import asc_to_netlist, netlist_to_asc, topology_equivalent
+from ltspice_knowhow.parser import sheet_layout as sl
+
+CIRCUITS = {
+    "rc": "V1 in 0 AC 1\nR1 in out 1k\nC1 out 0 100n\n.ac dec 20 10 100k",
+    "bridge": (
+        "V1 a b SINE(0 10 50)\nD1 a p DI\nD2 b p DI\nD3 0 a DI\nD4 0 b DI\n"
+        "R1 p 0 100\n.model DI D(Ron=1m)\n.tran 60m"
+    ),
+    "amplifier": (
+        "VCC vcc 0 12\nVS s 0 SINE(0 10m 1k)\nC1 s b 10u\nR1 vcc b 47k\nR2 b 0 10k\n"
+        "RC vcc c 4.7k\nRE e 0 1k\nCE e 0 100u\nQ1 c b e QN\nC2 c out 10u\nRL out 0 100k\n"
+        ".model QN NPN(Bf=200)\n.tran 10m"
+    ),
+    "switch": (
+        "V1 vin 0 12\nVG g 0 PULSE(0 1 0 1n 1n 4.999u 10u)\nS1 vin sw g 0 SWI\nD1 0 sw DI\n"
+        "L1 sw out 100u\nC1 out 0 100u\nR1 out 0 5\n.model SWI SW(Ron=1m)\n.model DI D\n.tran 20m"
+    ),
+    "controlled": (
+        "V1 in 0 AC 1\nR1 in a 1k\nE1 b 0 a 0 10\nR2 b c 1k\nC1 c 0 1n\nG1 0 d c 0 1m\n"
+        "R3 d 0 1k\n.ac dec 20 1k 10Meg"
+    ),
+}
+
+
+def _netlist(name: str) -> str:
+    return f"* {name}\n{CIRCUITS[name]}\n.end\n"
+
+
+@pytest.mark.parametrize("name", CIRCUITS)
+def test_every_net_is_wired_and_labelled_once(name: str) -> None:
+    asc = netlist_to_asc(_netlist(name))
+    labels = re.findall(r"(?m)^FLAG \S+ \S+ (\S+)", asc)
+    named = [label for label in labels if label != "0"]
+    assert sorted(named) == sorted(set(named))
+    assert all(
+        a == c or b == d
+        for a, b, c, d in re.findall(r"(?m)^WIRE (\S+) (\S+) (\S+) (\S+)", asc)
+    )
+
+
+@pytest.mark.parametrize("name", CIRCUITS)
+def test_the_circuit_is_kept(name: str) -> None:
+    netlist = _netlist(name)
+    same, info = topology_equivalent(netlist, asc_to_netlist(netlist_to_asc(netlist)))
+    assert same, info
+
+
+@pytest.mark.parametrize("name", CIRCUITS)
+def test_one_netlist_gives_one_sheet(name: str) -> None:
+    assert netlist_to_asc(_netlist(name)) == netlist_to_asc(_netlist(name))
+
+
+def _part(shape: str, nodes: tuple[str, ...], name: str, value: str = "1k") -> sl.Part:
+    return sl.Part(sl.SHAPES[shape], nodes, name, value, shape == "voltage")
+
+
+def test_nothing_is_drawn_over_a_part_or_its_text() -> None:
+    parts = [
+        _part("voltage", ("in", "0"), "V1", "PULSE(0 1 0 1n 1n 4.999u 10u)"),
+        _part("res", ("in", "b"), "R1"),
+        _part("npn", ("c", "b", "0"), "Q1", "QN"),
+        _part("res", ("in", "c"), "R2"),
+        _part("cap", ("c", "0"), "C1", "100n"),
+    ]
+    drawing = sl.draw_sheet(parts)
+    assert drawing is not None
+    boxes = []
+    for part, at in zip(parts, drawing.parts):
+        boxes.append(sl._moved(sl._turned_box(part.shape.box, at.turn), at.x, at.y))
+        boxes += [
+            sl._text_box(at.x + x, at.y + y, text) for _n, text, x, y in sl._texts(part, at.turn)
+        ]
+    for i, one in enumerate(boxes):
+        assert not any(sl._meet(one, other) for other in boxes[i + 1 :])
+    for a, b, c, d in drawing.wires:
+        wire = (min(a, c), min(b, d), max(a, c), max(b, d))
+        for x0, y0, x1, y1 in boxes:
+            inside = wire[0] < x1 and x0 < wire[2] and wire[1] < y1 and y0 < wire[3]
+            assert not inside
+
+
+def test_the_check_refuses_a_sheet_that_joins_two_nets() -> None:
+    pins = {(0, 0): "a", (64, 0): "b"}
+    flags = [(0, 0, "a"), (64, 0, "b")]
+    assert sl.same_nodes(pins, [], flags)
+    assert not sl.same_nodes(pins, [(0, 0, 64, 0)], flags)
+
+
+def test_the_check_refuses_a_net_left_apart() -> None:
+    pins = {(0, 0): "a", (64, 0): "a"}
+    assert not sl.same_nodes(pins, [], [(0, 0, "a")])
+    assert sl.same_nodes(pins, [], [(0, 0, "a"), (64, 0, "a")])
+    assert sl.same_nodes(pins, [(0, 0, 64, 0)], [(0, 0, "a")])
+
+
+def test_the_check_refuses_a_wire_ltspice_leaves_out() -> None:
+    pins = {(0, 0): "a", (64, 0): "a"}
+    flags = [(0, 0, "a")]
+    assert not sl.same_nodes(pins, [(0, 0, 64, 0)], flags, [[(0, 0), (64, 0)]])
+
+
+def test_a_sheet_of_the_largest_size_is_drawn_in_reasonable_time() -> None:
+    lines = ["V1 n0 0 1"]
+    for i in range(13):
+        lines += [f"R{i} n{i} n{i + 1} 1k", f"C{i} n{i + 1} 0 1n", f"L{i} n{i + 1} m{i} 1u"]
+    netlist = "* ladder\n" + "\n".join(lines) + "\n.op\n.end\n"
+    start = time.perf_counter()
+    asc = netlist_to_asc(netlist)
+    assert time.perf_counter() - start < 60
+    same, info = topology_equivalent(netlist, asc_to_netlist(asc))
+    assert same, info

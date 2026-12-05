@@ -1,0 +1,2 @@
+# Recorded LTspice RAW fixtures are test data; the root .gitignore drops *.raw.
+!matlab/tests/fixtures/*.raw
