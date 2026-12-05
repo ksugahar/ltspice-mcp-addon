@@ -148,17 +148,17 @@ def test_stdio_server_lists_and_calls_the_tool(tmp_path):
     )
 
     async def session_run():
-        async with stdio_client(params) as (read, write):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                names = {tool.name for tool in (await session.list_tools()).tools}
-                reply = await session.call_tool(
-                    "knowhow", {"op": "compare_topology", "args": {"netlist_a": RC, "netlist_b": RC}}
-                )
-                return names, reply
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            names = {tool.name for tool in (await session.list_tools()).tools}
+            reply = await session.call_tool(
+                "knowhow",
+                {"op": "compare_topology", "args": {"netlist_a": RC, "netlist_b": RC}},
+            )
+            return names, reply
 
     names, reply = anyio.run(session_run)
-    assert "knowhow" in names
+    assert {"knowhow", "check_deck", "review_job"} <= names
     assert not reply.is_error
     payload = reply.structured_content or json.loads(reply.content[0].text)
     assert payload["result"]["equivalent"] is True

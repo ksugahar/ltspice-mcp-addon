@@ -1,0 +1,7 @@
+* an AC WHEN given FROM and TO
+V1 a 0 AC 1
+R1 a b 1k
+C1 b 0 1u
+.ac dec 10 1 100k
+.meas ac f3 WHEN mag(V(b))=0.7071 FROM 10 TO 10k
+.end

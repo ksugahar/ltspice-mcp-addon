@@ -1,0 +1,6 @@
+* a TRIG ... TARG given FROM
+V1 a 0 SIN(0 1 1k)
+R1 a 0 1k
+.tran 0 5m 0 1u
+.meas tran t1 TRIG V(a) VAL=0.5 RISE=1 TARG V(a) VAL=0.5 FALL=1 FROM 1m
+.end

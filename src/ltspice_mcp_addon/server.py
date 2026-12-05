@@ -16,7 +16,7 @@ import anyio.to_thread
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from ltspice_mcp_addon import __version__, knowhow_tool
+from ltspice_mcp_addon import __version__, check_deck, knowhow_tool, review_job
 from ltspice_mcp_addon.paths import Sandbox
 
 SERVER_NAME = "ltspice-mcp-addon"
@@ -24,8 +24,10 @@ SERVER_NAME = "ltspice-mcp-addon"
 INSTRUCTIONS = (
     "An add-on to the ltspice-mcp server; use the two side by side. ltspice-mcp "
     "runs the simulations, edits schematics and reads results; this server adds "
-    "offline circuit know-how (the knowhow tool: op='list' names every op). It "
-    "starts no simulator from a published op and writes no files."
+    "check_deck (LTspice 26 deck checks to make before a run), review_job (what a "
+    "batch's logs say together, after a run) and knowhow (offline circuit know-how; "
+    "op='list' names every op). It starts no simulator from a published op and "
+    "writes no files."
 )
 
 
@@ -47,9 +49,45 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
     )
     async def knowhow(op: str = knowhow_tool.LIST_OP, args: dict[str, Any] | None = None) -> dict:
         """Run one know-how op; op='list' names every op with its arguments."""
-        return await anyio.to_thread.run_sync(
-            knowhow_tool.run_op, op, dict(args or {}), sandbox
-        )
+        return await anyio.to_thread.run_sync(knowhow_tool.run_op, op, dict(args or {}), sandbox)
+
+    read_only = ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+
+    @server.tool(
+        name="check_deck",
+        title="Check Deck",
+        description=check_deck.DESCRIPTION,
+        annotations=read_only,
+    )
+    async def check_deck_tool(netlist: str | None = None, path: str | None = None) -> dict:
+        """Check a deck given as text (netlist) or as a file (path)."""
+        if (netlist is None) == (path is None):
+            raise ValueError("give exactly one of netlist (the text) or path (a file)")
+        if path is not None:
+            file = sandbox.resolve(path)
+            text = await anyio.to_thread.run_sync(
+                lambda: file.read_text(encoding="utf-8", errors="replace")
+            )
+            reply = check_deck.check_deck_text(text)
+            return {"path": str(file), **reply}
+        return await anyio.to_thread.run_sync(check_deck.check_deck_text, netlist)
+
+    @server.tool(
+        name="review_job",
+        title="Review Job Logs",
+        description=review_job.DESCRIPTION,
+        annotations=read_only,
+    )
+    async def review_job_tool(paths: list[str]) -> dict:
+        """Review the LTspice logs in these files or folders."""
+        if not paths:
+            raise ValueError("give at least one log file or folder")
+        return await anyio.to_thread.run_sync(review_job.review, list(paths), sandbox)
 
     return server
 

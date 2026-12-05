@@ -1,0 +1,6 @@
+* a .step temp whose list holds one value
+I1 0 a 1m
+R1 a 0 1k tc=0.01
+.op
+.step temp list 50
+.end

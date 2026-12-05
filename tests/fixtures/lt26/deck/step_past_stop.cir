@@ -1,0 +1,7 @@
+* a linear .step param whose increment passes its stop at once
+I1 0 a 1m
+R1 a 0 {r}
+.param r=1k
+.op
+.step param r 1k 2k 5k
+.end

@@ -8,6 +8,8 @@ stay there.
 
 | Tool | What it adds |
 |---|---|
+| `check_deck` | Before a run: LTspice 26 behaviours that ltspice-mcp's lint does not catch, each recorded on LTspice 26.1. Errors LTspice stops on (a `.step` that makes one step; a `.meas` WHEN/TRIG/TARG given FROM or TO) and warnings where it runs but gives another number than meant (`db()` of a complex value in an AC `.meas`; MAX/MIN/PP/AVG of a signed AC expression; two `.step` lines beside `.op`). |
+| `review_job` | After a run: what a batch's LTspice logs say together. Runs that wrote results although their log has an `ERROR:` line (a floating node), and `.meas` that failed in every run or in some. |
 | `knowhow` | Offline circuit know-how: ASC / CIR / Schemdraw conversion, node-name-invariant topology comparison, `.measure` log summaries, operation reading of a netlist, solver-neutral review gates, design seeds, SPICE simulator theory. `op="list"` names every op. |
 
 ## Install

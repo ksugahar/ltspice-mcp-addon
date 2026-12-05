@@ -1,0 +1,3 @@
+C:\recording\meas_trig_from.cir(5): syntax error
+.meas tran t1 TRIG V(a) VAL=0.5 RISE=1 TARG V(a) VAL=0.5 FALL=1 FROM 1m
+                                                               ^^^^^^^^

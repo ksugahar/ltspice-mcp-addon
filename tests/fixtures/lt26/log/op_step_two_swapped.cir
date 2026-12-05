@@ -1,0 +1,10 @@
+* the same two .step lines in the other order
+V1 a 0 1
+R1 a out {R}
+R2 out 0 1k tc=0.01
+.param R=1k
+.step temp 27 77 50
+.step param R 1k 11k 10k
+.op
+.meas op v FIND V(out)
+.end

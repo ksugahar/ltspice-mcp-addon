@@ -1,0 +1,9 @@
+* a WHEN given TD, and a range measurement given FROM and TO
+V1 a 0 SIN(0 1 1k)
+R1 a 0 1k
+.tran 0 5m 0 1u
+.meas tran t1 WHEN V(a)=0.5 RISE=1 TD=1m
+.meas tran t2 FIND V(a) WHEN V(a)=0.5 RISE=1 TD=1m
+.meas tran t3 TRIG V(a) VAL=0.5 RISE=1 TD=1m TARG V(a) VAL=0.5 FALL=1 TD=1m
+.meas tran t4 MAX V(a) FROM 1m TO 2m
+.end
