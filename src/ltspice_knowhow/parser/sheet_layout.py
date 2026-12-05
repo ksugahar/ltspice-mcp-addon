@@ -2,7 +2,8 @@
 
 ``draw_sheet`` takes parts whose symbol, nodes and text are known and returns
 where each part stands, the wires, the flags and the text windows. It works in
-three steps: parts go onto a coarse grid by simulated annealing, each net is
+three steps: parts go onto a coarse grid by simulated annealing, in columns
+that follow the signal from the sources (``signal_layers``), each net is
 routed on LTspice's 16-unit grid, and each net gets one name label where
 nothing else is drawn. It uses no random state but its own seeds, so one input
 always gives one drawing.
@@ -15,6 +16,7 @@ from __future__ import annotations
 import heapq
 import math
 import random
+from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Set, Tuple
@@ -239,8 +241,39 @@ def _extent(part: Part, turn: str) -> Box:
 # --- placement --------------------------------------------------------------
 
 
+def signal_layers(parts: Sequence[Part]) -> Dict[int, int]:
+    """How many parts each part stands from a source, along the nets.
+
+    Sources are layer 0. A net that touches a source and four parts or more
+    is a supply rail and leads nowhere, or every part would stand next to
+    the supply. Ground leads nowhere either. A part no source reaches has no
+    layer."""
+    nets: Dict[str, Set[int]] = {}
+    for i, part in enumerate(parts):
+        for node in set(part.nodes):
+            if node != '0':
+                nets.setdefault(node, set()).add(i)
+    rails = {net for net, members in nets.items()
+             if len(members) >= 4 and any(parts[i].source for i in members)}
+    depth = {i: 0 for i, part in enumerate(parts) if part.source}
+    queue = deque(sorted(depth))
+    while queue:
+        i = queue.popleft()
+        for node in sorted(set(parts[i].nodes)):
+            if node == '0' or node in rails:
+                continue
+            for j in sorted(nets[node]):
+                if j not in depth:
+                    depth[j] = depth[i] + 1
+                    queue.append(j)
+    return depth
+
+
 class _Placer:
     """Simulated annealing of parts on a grid of cells."""
+
+    # The cost of a cell's distance from the column of the part's layer.
+    FLOW = 0.4
 
     def __init__(self, parts: Sequence[Part], seed: int):
         self.parts = parts
@@ -260,6 +293,11 @@ class _Placer:
         self.own = [
             {t: self._preference(p, t) for t in p.shape.turns} for p in parts
         ]
+        # The column each part's layer asks for, spread over the columns.
+        depth = signal_layers(parts)
+        deepest = max(depth.values(), default=0)
+        scale = 1.0 if deepest <= self.cols - 1 else (self.cols - 1) / deepest
+        self.column = {i: d * scale for i, d in depth.items()}
 
     @staticmethod
     def _pin_offsets(part: Part, turn: str) -> List[Tuple[float, float]]:
@@ -304,6 +342,8 @@ class _Placer:
         x, y = self.cell[i]
         if self.parts[i].source:
             cost += 0.3 * x
+        if i in self.column:
+            cost += self.FLOW * abs(x - self.column[i])
         if '0' in self.parts[i].nodes:
             cost += 0.05 * (self.rows - 1 - y)
         return cost
@@ -312,7 +352,14 @@ class _Placer:
         n = len(self.parts)
         rng = self.rng
         cells = [(c, r) for r in range(self.rows) for c in range(self.cols)]
-        self.cell = cells[:n]
+        # Start each part in its layer's column, or the nearest one with room.
+        free = list(cells)
+        self.cell = [(0, 0)] * n
+        for i in sorted(range(n), key=lambda k: (self.column.get(k, self.cols), k)):
+            want = self.column.get(i, self.cols - 1)
+            best = min(free, key=lambda c: (abs(c[0] - want), c[1], c[0]))
+            free.remove(best)
+            self.cell[i] = best
         self.turn = [min(p.shape.turns, key=lambda t, i=i: self.own[i][t])
                      for i, p in enumerate(self.parts)]
         at: Dict[Tuple[int, int], int] = {c: i for i, c in enumerate(self.cell)}

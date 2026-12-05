@@ -118,3 +118,39 @@ def test_a_sheet_of_the_largest_size_is_drawn_in_reasonable_time() -> None:
     assert time.perf_counter() - start < 60
     same, info = topology_equivalent(netlist, asc_to_netlist(asc))
     assert same, info
+
+
+def _flow_part(name: str, nodes: tuple[str, ...], source: bool = False) -> sl.Part:
+    return sl.Part(sl._VOLT if source else sl._RES, nodes, name, "1", source)
+
+
+def test_layers_count_parts_from_the_source() -> None:
+    parts = [_flow_part("V1", ("in", "0"), True), _flow_part("R1", ("in", "out")), _flow_part("C1", ("out", "0"))]
+    assert sl.signal_layers(parts) == {0: 0, 1: 1, 2: 2}
+
+
+def test_a_supply_rail_and_ground_lead_nowhere() -> None:
+    parts = [
+        _flow_part("VCC", ("vcc", "0"), True),
+        _flow_part("R1", ("vcc", "a")),
+        _flow_part("R2", ("vcc", "b")),
+        _flow_part("R3", ("vcc", "c")),
+        _flow_part("R4", ("d", "0")),
+    ]
+    assert sl.signal_layers(parts) == {0: 0}
+
+
+def _symbol_x(asc: str) -> dict[str, int]:
+    xs, last = {}, None
+    for line in asc.splitlines():
+        if line.startswith("SYMBOL "):
+            last = int(line.split()[2])
+        elif line.startswith("SYMATTR InstName ") and last is not None:
+            xs[line.split()[2]] = last
+    return xs
+
+
+@pytest.mark.parametrize(("name", "order"), [("rc", ["V1", "R1", "C1"]), ("controlled", ["V1", "R1", "E1"])])
+def test_the_signal_runs_from_left_to_right(name: str, order: list[str]) -> None:
+    xs = _symbol_x(netlist_to_asc(_netlist(name)))
+    assert [xs[n] for n in order] == sorted(xs[n] for n in order)
