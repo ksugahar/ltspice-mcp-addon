@@ -9,11 +9,13 @@ with them.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import functools
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import anyio.to_thread
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from ltspice_mcp_addon import __version__, check_deck, knowhow_tool, review_job
@@ -29,6 +31,23 @@ INSTRUCTIONS = (
     "op='list' names every op). It starts no simulator from a published op and "
     "writes no files."
 )
+
+
+def explained(
+    fn: Callable[..., Awaitable[dict[str, Any]]],
+) -> Callable[..., Awaitable[dict[str, Any]]]:
+    """Send the reason of a failure the tool expects (a bad argument, a path
+    outside the sandbox, a missing file) to the client. The MCP SDK sends only
+    "Error executing tool <name>" for any other exception."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return await fn(*args, **kwargs)
+        except (ValueError, OSError) as exc:
+            raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+
+    return wrapper
 
 
 def build_server(sandbox: Sandbox | None = None) -> MCPServer:
@@ -47,6 +66,7 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
             open_world_hint=False,
         ),
     )
+    @explained
     async def knowhow(
         op: str = knowhow_tool.LIST_OP, args: dict[str, Any] | None = None
     ) -> dict[str, Any]:
@@ -66,6 +86,7 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
         description=check_deck.DESCRIPTION,
         annotations=read_only,
     )
+    @explained
     async def check_deck_tool(
         netlist: str | None = None, path: str | None = None
     ) -> dict[str, Any]:
@@ -87,6 +108,7 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
         description=review_job.DESCRIPTION,
         annotations=read_only,
     )
+    @explained
     async def review_job_tool(paths: list[str]) -> dict[str, Any]:
         """Review the LTspice logs in these files or folders."""
         if not paths:

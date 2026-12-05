@@ -150,13 +150,18 @@ def test_stdio_server_lists_and_calls_the_tool(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = {tool.name for tool in (await session.list_tools()).tools}
+            missing = await session.call_tool("check_deck", {"path": str(tmp_path / "nope.cir")})
+            neither = await session.call_tool("check_deck", {})
             reply = await session.call_tool(
                 "knowhow",
                 {"op": "compare_topology", "args": {"netlist_a": RC, "netlist_b": RC}},
             )
-            return names, reply
+            return names, reply, missing, neither
 
-    names, reply = anyio.run(session_run)
+    names, reply, missing, neither = anyio.run(session_run)
+    # A failure the tool expects says why, not only "Error executing tool".
+    assert missing.is_error and "nope.cir" in missing.content[0].text
+    assert neither.is_error and "exactly one of netlist" in neither.content[0].text
     assert {"knowhow", "check_deck", "review_job"} <= names
     assert not reply.is_error
     payload = reply.structured_content  # a JSON object, not only text
