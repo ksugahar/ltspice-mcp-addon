@@ -232,3 +232,34 @@ def test_grounds_stand_on_one_line_at_the_foot() -> None:
                if line.startswith("FLAG ") and line.split()[3] == "0"]
     # The control pin's ground of the switch steps out and down beside it.
     assert max(grounds) - min(grounds) <= 96
+
+
+def _symbols(asc: str) -> dict[str, tuple[int, int, str]]:
+    out, last = {}, None
+    for line in asc.splitlines():
+        if line.startswith("SYMBOL "):
+            last = line.split()[2:5]
+        elif line.startswith("SYMATTR InstName ") and last is not None:
+            out[line.split()[2]] = (int(last[0]), int(last[1]), last[2])
+    return out
+
+
+def test_a_t_filter_keeps_its_two_inductors_in_one_level_line() -> None:
+    asc = netlist_to_asc("* t\nI1 0 n2 AC 1\nL1 n2 n1 1m\nC1 n1 0 100n\nL2 n1 out 1m\n"
+                         "RL out 0 50\n.ac dec 100 1k 1Meg\n.end\n")
+    s = _symbols(asc)
+    assert s["L1"][2] in ("R90", "R270") and s["L2"][2] in ("R90", "R270")
+    assert s["L1"][1] == s["L2"][1]
+
+
+def test_the_bridge_is_drawn_short_without_crossings() -> None:
+    asc = netlist_to_asc(_netlist("bridge"))
+    wires = [tuple(map(int, line.split()[1:5])) for line in asc.splitlines() if line.startswith("WIRE ")]
+    level = [w for w in wires if w[1] == w[3]]
+    upright = [w for w in wires if w[0] == w[2]]
+    crossings = sum(1 for h in level for v in upright
+                    if min(h[0], h[2]) < v[0] < max(h[0], h[2])
+                    and min(v[1], v[3]) < h[1] < max(v[1], v[3]))
+    assert crossings == 0
+    # 15 % shorter than the 1616 drawn before the bands were reworked.
+    assert sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in wires) <= 1373

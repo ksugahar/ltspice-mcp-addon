@@ -27,6 +27,8 @@ Point = Tuple[int, int]
 Box = Tuple[int, int, int, int]
 
 GRID = 16
+# Rows keep this much less room between them than columns do.
+ROW_TIGHTER = 32
 TEXT_HEIGHT = 28
 # A value wider than this is written below its part, not beside it.
 LONG_VALUE = 160
@@ -34,7 +36,9 @@ LONG_VALUE = 160
 BANDED_PARTS = 20
 # A crossing is worth this many grid steps of wire: a plain crossing reads
 # better than a long way round it.
-CROSSING_STEPS = 30
+CROSSING_STEPS = 40
+# Sheets up to this many parts try swapping parts of a row after routing.
+SWAP_PARTS = 10
 _ASCENT = 18
 
 _TURN = {
@@ -316,55 +320,14 @@ def signal_layers(parts: Sequence[Part]) -> Dict[int, int]:
     return depth
 
 
-def _ground_branch(parts: Sequence[Part], i: int) -> Tuple[List[int], List[int]]:
-    """The parts of the branch from grounded part ``i`` up to the net it hangs
-    from, and the other parts on that net.
-
-    The branch runs through nets that only one more part touches, over
-    two-pin parts with no ground; it stops at a net with more parts, or at a
-    source or a larger part."""
-    members: Dict[str, Set[int]] = {}
-    for k, part in enumerate(parts):
-        for node in set(part.nodes):
-            if node != '0':
-                members.setdefault(node, set()).add(k)
-    nets = {n for n in parts[i].nodes if n != '0'}
-    if len(nets) != 1:
-        return [i], []
-    net = nets.pop()
-    chain = [i]
-    while len(chain) <= len(parts):
-        rest = members[net] - set(chain)
-        if len(rest) != 1:
-            break
-        j = next(iter(rest))
-        part = parts[j]
-        other = {n for n in part.nodes if n not in ('0', net)}
-        if len(part.nodes) != 2 or part.source or '0' in part.nodes or len(other) != 1:
-            break
-        chain.append(j)
-        net = other.pop()
-    return chain, sorted(members[net] - set(chain))
-
-
 def _bands(parts: Sequence[Part]) -> List[int]:
-    """The band of rows each part belongs to: 0 on top for parts in series,
-    1 for parts on a branch that hangs from a junction towards ground, 2 at
-    the foot for grounded shunts and sources."""
-    # A part grounded on one side and joined to one net on the other is a
-    # shunt; one that also carries the signal on (a switch with a grounded
-    # control, a controlled source, an amplifier) stays on top.
+    """The band of rows each part belongs to: 0 on top for the parts the
+    signal passes through, 2 at the foot for grounded parts, so that every
+    ground symbol stands on one line. (Band 1, between them, is kept free.)"""
     if len(parts) > BANDED_PARTS:
         # Too many grounded parts for one row: leave the rows to the annealing.
         return [0] * len(parts)
-    band = [2 if '0' in part.nodes else 0 for part in parts]
-    for i, part in enumerate(parts):
-        if band[i] == 2 and not part.source:
-            chain, rest = _ground_branch(parts, i)
-            if len(rest) >= 2:
-                for k in chain[1:]:
-                    band[k] = 1
-    return band
+    return [2 if '0' in part.nodes else 0 for part in parts]
 
 
 class _Placer:
@@ -380,6 +343,8 @@ class _Placer:
     SERIES = 0.4
     # The cost, per column, of a part driven by a source standing left of it.
     AFTER = 1.0
+    # The cost of a pin facing away from the rest of its net.
+    FACE = 0.5
 
     def __init__(self, parts: Sequence[Part], seed: int):
         self.parts = parts
@@ -415,10 +380,25 @@ class _Placer:
         self.offsets = [
             {t: self._pin_offsets(p, t) for t in p.shape.turns} for p in parts
         ]
+        self.net_sourced = {net: [i for i, _p in m if parts[i].source]
+                            for net, m in self.nets.items()}
+        self.net_driven = {net: [i for i, _p in m if not parts[i].source]
+                           for net, m in self.nets.items()}
+        self.net_grounded = {net: [k for k, (i, _p) in enumerate(m) if '0' in parts[i].nodes]
+                             for net, m in self.nets.items()}
+        self.facing = [
+            {t: [_facing(p, k, t) for k in range(len(p.shape.pins))] for t in p.shape.turns}
+            for p in parts
+        ]
         self.own = [
             {t: self._preference(p, t) for t in p.shape.turns} for p in parts
         ]
         for i, part in enumerate(parts):
+            if self.band[i] == 2 and len(part.nodes) == 2:
+                # At the foot a ground hangs down, whatever its net would like.
+                for turn in part.shape.turns:
+                    if _facing(part, part.nodes.index('0'), turn) != (0, 1):
+                        self.own[i][turn] += 5.0
             if len(part.nodes) == 2 and not part.source and '0' not in part.nodes:
                 for turn in part.shape.turns:
                     a, b = (_turned(pin, turn) for pin in part.shape.pins)
@@ -448,7 +428,7 @@ class _Placer:
             if node == '0':
                 # Ground belongs below.
                 cost += {1: 0.0, 0: 0.5, -1: 1.2}[_facing(part, i, turn)[1]]
-        if part.source and _facing(part, 0, turn) != (0, -1):
+        if part.source and '0' in part.nodes and _facing(part, 0, turn) != (0, -1):
             cost += 1.5
         if len(part.nodes) == 2 and '0' in part.nodes and turn in ('R90', 'R270'):
             cost += 0.8
@@ -457,34 +437,53 @@ class _Placer:
         return cost
 
     def _net_cost(self, net: str) -> float:
-        xs, ys = [], []
-        for i, pin in self.nets[net]:
-            ox, oy = self.offsets[i][self.turn[i]][pin]
-            xs.append(self.cell[i][0] + ox)
-            ys.append(self.cell[i][1] + oy)
-        if len(xs) < 2:
+        # The hottest loop of the placer: written for speed, the same sums
+        # in the same order as the plain version.
+        members = self.nets[net]
+        if len(members) < 2:
             return 0.0
+        cell, turn, offsets = self.cell, self.turn, self.offsets
+        xs, ys = [], []
+        for i, pin in members:
+            ox, oy = offsets[i][turn[i]][pin]
+            c = cell[i]
+            xs.append(c[0] + ox)
+            ys.append(c[1] + oy)
+        x_span = max(xs) - min(xs)
+        y_span = max(ys) - min(ys)
         # A net that is only just not straight costs a bend.
-        bend = 0.15 if min(max(xs) - min(xs), max(ys) - min(ys)) > 0.05 else 0.0
+        bend = 0.15 if min(x_span, y_span) > 0.05 else 0.0
+        # A pin turned away from the rest of its net sends its wire round
+        # its own part.
+        away = 0.0
+        facing = self.facing
+        sx, sy = sum(xs), sum(ys)
+        others = len(xs) - 1
+        for k, (i, pin) in enumerate(members):
+            x, y = xs[k], ys[k]
+            cx = (sx - x) / others - x
+            cy = (sy - y) / others - y
+            size = math.hypot(cx, cy)
+            if size > 1e-9:
+                fx, fy = facing[i][turn[i]][pin]
+                away += min(1.0, max(0.0, -(fx * cx + fy * cy) / size))
         # What a source drives stands right of it, not over it.
         behind = 0
-        sources = [self.cell[i][0] for i, _pin in self.nets[net] if self.parts[i].source]
-        if sources:
-            first = min(sources)
-            behind = sum(max(0, first + 1 - self.cell[i][0])
-                         for i, _pin in self.nets[net] if not self.parts[i].source)
+        sourced, grounded = self.net_sourced[net], self.net_grounded[net]
+        if sourced:
+            first = min(cell[i][0] for i in sourced)
+            behind = sum(max(0, first + 1 - cell[i][0]) for i in self.net_driven[net])
         # A grounded part hangs from its net: a row above every other part
         # on the net leaves its ground symbol floating over the net's wire.
         hang = 0
-        members = self.nets[net]
-        rows = [self.cell[i][1] for i, _pin in members]
-        for i, _pin in members:
-            if self.grounded[i]:
-                below = [r for (j, _p), r in zip(members, rows) if j != i]
-                if below:
-                    hang += max(0, min(below) - self.cell[i][1])
-        return ((max(xs) - min(xs)) + (max(ys) - min(ys)) + bend + self.HANG * hang
-                + self.AFTER * behind)
+        for k in grounded:
+            i = members[k][0]
+            row = cell[i][1]
+            below = [cell[j][1] for j, _p in members if j != i]
+            if below:
+                hang += max(0, min(below) - row)
+        return (x_span + y_span + bend + self.HANG * hang
+                + self.AFTER * behind + self.FACE * away)
 
     def _part_cost(self, i: int) -> float:
         cost = self.own[i][self.turn[i]]
@@ -568,7 +567,7 @@ def _coordinates(parts: Sequence[Part], cells: Sequence[Tuple[int, int]],
             low = max(-e[axis] for e in mine)
             high = max(e[axis + 2] for e in mine)
             out[line] = GRID * math.ceil((edge + low) / GRID)
-            edge = out[line] + high + gap
+            edge = out[line] + high + gap - ROW_TIGHTER
         return out
 
     ys = centres(1)
@@ -1077,6 +1076,10 @@ class _Draft:
     router: _Router
     groups: Dict[str, List[Set[Point]]]
 
+    cells: List[Tuple[int, int]] = field(default_factory=list)
+    turns: List[str] = field(default_factory=list)
+    gap: int = 48
+
     def score(self) -> Tuple[int, int, int]:
         return (sum(len(g) - 1 for g in self.groups.values()), self.router.crossings(),
                 sum(map(len, self.router.segments.values())))
@@ -1084,11 +1087,18 @@ class _Draft:
 
 def _draft(parts: Sequence[Part], seed: int, gap: int) -> Optional[_Draft]:
     cells, turns = _Placer(parts, seed).place()
+    return _wired(parts, cells, turns, gap)
+
+
+def _wired(parts: Sequence[Part], cells: Sequence[Tuple[int, int]],
+           turns: Sequence[str], gap: int) -> Optional[_Draft]:
     placed = _coordinates(parts, cells, turns, gap)
     router = _Router(parts, placed)
     if router.clash:
         return None
-    return _Draft(placed, router, router.route())
+    draft = _Draft(placed, router, router.route())
+    draft.cells, draft.turns, draft.gap = list(cells), list(turns), gap
+    return draft
 
 
 def _finish(parts: Sequence[Part], draft: _Draft) -> Optional[Drawing]:
@@ -1123,14 +1133,20 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
     best: Optional[Drawing] = None
     best_score = 0.0
 
-    def consider(drawing: Optional[Drawing]) -> None:
-        nonlocal best, best_score
+    layout: Optional[Tuple[List[Tuple[int, int]], List[str], int]] = None
+
+    def consider(drawing: Optional[Drawing], draft: Optional[_Draft] = None) -> bool:
+        nonlocal best, best_score, layout
         if drawing is None:
-            return
+            return False
         length = sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in drawing.wires)
         score = 1e6 * drawing.labelled + CROSSING_STEPS * GRID * drawing.crossings + length
         if best is None or score < best_score:
             best, best_score = drawing, score
+            if draft is not None:
+                layout = (list(draft.cells), list(draft.turns), draft.gap)
+            return True
+        return False
 
     drafts: List[_Draft] = []
     for seed in range(8 if len(parts) <= 14 else 6 if len(parts) <= 40 else 2):
@@ -1143,9 +1159,9 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
             # Keep the crossing wiring as a candidate too: a plain crossing
             # reads better than a long way round.
             drafts.append(draft)
-            consider(_finish(parts, copy.deepcopy(draft)))
+            consider(_finish(parts, copy.deepcopy(draft)), draft)
             continue
-        consider(_finish(parts, draft))
+        consider(_finish(parts, copy.deepcopy(draft)), draft)
     # Rewire the most promising crossing drafts around each other.
     drafts.sort(key=_Draft.score)
     for rank, draft in enumerate(drafts):
@@ -1154,19 +1170,20 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
             break
         draft.router.rewire(draft.groups)
         consider(_finish(parts, draft))
-    return best
-    # Every drawing crossed itself: better the most promising ones.
-    drafts.sort(key=_Draft.score)
-    for rank, draft in enumerate(drafts):
-        # Rewiring a sheet of many parts takes seconds.
-        if rank >= (2 if len(parts) <= 14 or len(parts) > 40 else 1) and best is not None:
-            break
-        draft.router.rewire(draft.groups)
-        drawing = _finish(parts, draft)
-        if drawing is None:
-            continue
-        length = sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in drawing.wires)
-        score = 1e6 * drawing.labelled + 1500 * drawing.crossings + length
-        if best is None or score < best_score:
-            best, best_score = drawing, score
+    # On a small sheet, wire the best layout again with two grounded parts at
+    # the foot swapped: placement cannot see which order lets the wires pass
+    # each other, routing can. Sources keep their place on the left.
+    if layout is not None and len(parts) <= SWAP_PARTS:
+        cells, turns, gap = layout
+        bands = _bands(parts)
+        foot = [k for k in range(len(parts)) if bands[k] == 2 and not parts[k].source]
+        for a in foot:
+            for b in foot:
+                if b <= a or cells[a][1] != cells[b][1]:
+                    continue
+                tried = list(cells)
+                tried[a], tried[b] = tried[b], tried[a]
+                draft = _wired(parts, tried, turns, gap)
+                if draft is not None:
+                    consider(_finish(parts, copy.deepcopy(draft)), draft)
     return best
