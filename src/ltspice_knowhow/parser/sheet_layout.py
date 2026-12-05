@@ -26,6 +26,8 @@ Box = Tuple[int, int, int, int]
 
 GRID = 16
 TEXT_HEIGHT = 28
+# A value wider than this is written below its part, not beside it.
+LONG_VALUE = 160
 _ASCENT = 18
 
 _TURN = {
@@ -191,6 +193,12 @@ def _texts(part: Part, turn: str) -> List[Tuple[int, str, int, int]]:
                             max(taken) + 28 if taken else middle - text_width(text) // 2, y))
         return out
     centre = (box[1] + box[3]) // 2
+    if text_width(part.value) > LONG_VALUE:
+        # A long value goes below what the part draws, so that it widens
+        # no column beside the part.
+        out.append((3, part.value, box[0], _below(part, turn, box) + TEXT_HEIGHT // 2 + 8))
+        rows = rows[:1]
+        centre += 14
     for (number, text), y in zip(rows, (centre - 14, centre + 14)):
         if not text:
             continue
@@ -198,6 +206,17 @@ def _texts(part: Part, turn: str) -> List[Tuple[int, str, int, int]]:
         x = box[0] - 10 - text_width(text) if turn == 'M0' else box[2] + 10
         out.append((number, text, x, y))
     return out
+
+
+def _below(part: Part, turn: str, box: Box) -> int:
+    """The lowest y a part's body, its ground triangles and the first step
+    of the wires leaving its lower pins reach, from its origin."""
+    low = box[3]
+    for i, node in enumerate(part.nodes):
+        px, py = _turned(part.shape.pins[i], turn)
+        if _facing(part, i, turn)[1] == 1:
+            low = max(low, py + (48 if node == '0' else 2 * GRID))
+    return low
 
 
 def _text_box(x: int, y: int, text: str) -> Box:
@@ -224,10 +243,10 @@ def _anchor(part: Part, turn: str) -> Point:
     return GRID * round(x / GRID), GRID * round(y / GRID)
 
 
-def _extent(part: Part, turn: str) -> Box:
-    """What a part draws, from its anchor, its ground triangles included."""
+def _pieces(part: Part, turn: str) -> List[Box]:
+    """What a part draws, from its anchor: first its body with its ground
+    triangles and the first step of its wires, then each of its texts."""
     boxes = [_turned_box(part.shape.box, turn)]
-    boxes += [_text_box(x, y, text) for _n, text, x, y in _texts(part, turn)]
     for i, node in enumerate(part.nodes):
         px, py = _turned(part.shape.pins[i], turn)
         dx, dy = _facing(part, i, turn)
@@ -235,7 +254,13 @@ def _extent(part: Part, turn: str) -> Box:
         boxes.append((min(px, px + dx * reach), min(py, py + dy * reach),
                       max(px, px + dx * reach), max(py, py + dy * reach)))
     ax, ay = _anchor(part, turn)
-    return _moved(_join(boxes), -ax, -ay)
+    texts = [_text_box(x, y, text) for _n, text, x, y in _texts(part, turn)]
+    return [_moved(box, -ax, -ay) for box in [_join(boxes)] + texts]
+
+
+def _extent(part: Part, turn: str) -> Box:
+    """What a part draws, from its anchor, its ground triangles included."""
+    return _join(_pieces(part, turn))
 
 
 # --- placement --------------------------------------------------------------
@@ -421,12 +446,41 @@ def _coordinates(parts: Sequence[Part], cells: Sequence[Tuple[int, int]],
             edge = out[line] + high + gap
         return out
 
-    xs, ys = centres(0), centres(1)
+    ys = centres(1)
+    xs = _columns(cells, [_pieces(p, t) for p, t in zip(parts, turns)], ys, gap)
     placed = []
     for part, (c, r), turn in zip(parts, cells, turns):
         ax, ay = _anchor(part, turn)
         placed.append(Placed(xs[c] - ax, ys[r] - ay, turn, _windows(part, turn)))
     return placed
+
+
+def _columns(cells: Sequence[Tuple[int, int]], pieces: Sequence[Sequence[Box]],
+             ys: Dict[int, int], gap: int) -> Dict[int, int]:
+    """The x of each column's centre, from the left.
+
+    A column keeps ``gap`` from what earlier columns draw beside what it
+    draws, and only from that: a part's body, its name and its value each
+    count in their own rows, so a long value pushes the next column aside
+    only where it is written. Columns stay at least four grid steps apart."""
+    out: Dict[int, int] = {}
+    # The right edge, top and bottom of each piece already placed.
+    done: List[Tuple[int, int, int]] = []
+    previous: Optional[int] = None
+    for line in sorted({c[0] for c in cells}):
+        mine = [(box, ys[r]) for boxes, (c, r) in zip(pieces, cells) if c == line
+                for box in boxes]
+        want = max(-box[0] for box, _y in mine)
+        for box, y in mine:
+            top, bottom = y + box[1], y + box[3]
+            for right, other_top, other_bottom in done:
+                if other_top < bottom + GRID and top < other_bottom + GRID:
+                    want = max(want, right + gap - box[0])
+        if previous is not None:
+            want = max(want, previous + 4 * GRID)
+        out[line] = previous = GRID * math.ceil(want / GRID)
+        done += [(previous + box[2], y + box[1], y + box[3]) for box, y in mine]
+    return out
 
 
 # --- routing ----------------------------------------------------------------

@@ -154,3 +154,13 @@ def _symbol_x(asc: str) -> dict[str, int]:
 def test_the_signal_runs_from_left_to_right(name: str, order: list[str]) -> None:
     xs = _symbol_x(netlist_to_asc(_netlist(name)))
     assert [xs[n] for n in order] == sorted(xs[n] for n in order)
+
+
+def test_a_long_value_is_written_below_its_part() -> None:
+    source = sl.Part(sl._VOLT, ("in", "0"), "V1", "PULSE(0 1 0 1n 1n 4.999u 10u)", True)
+    texts = {n: (text, x, y) for n, text, x, y in sl._texts(source, "R0")}
+    body = sl._turned_box(sl._VOLT.box, "R0")
+    _text, x, y = texts[3]
+    assert y - sl.TEXT_HEIGHT // 2 > body[3] and x == body[0]
+    short = sl.Part(sl._VOLT, ("in", "0"), "V1", "1", True)
+    assert {n: y for n, _t, _x, y in sl._texts(short, "R0")}[3] < body[3]
