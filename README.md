@@ -1,10 +1,16 @@
 # ltspice-mcp-addon
 
-An add-on to [ltspice-mcp](https://github.com/cognitohazard/ltspice-mcp).
-It is a second MCP server that runs beside ltspice-mcp and adds what
-ltspice-mcp and LTspice's own MCP bridge do not offer. It does not replace
-or patch ltspice-mcp: simulation, schematic editing and waveform reading
-stay there.
+An add-on MCP server for LTspice. Three servers share the work:
+
+| Server | Its part |
+|---|---|
+| LTspice's own MCP bridge (`ltspice-mcp-bridge`, shipped with LTspice 26.1) | Runs LTspice: simulations, windows and documents, logs and waveforms |
+| [ltspice-mcp](https://github.com/cognitohazard/ltspice-mcp) | Understands circuits: lint before a run, log diagnostics, sweeps and jobs, measurements and analysis |
+| this add-on | What neither does: format conversion, the Simulink coupling, a `subcircuit2ssc` pre-check, offline know-how |
+
+The add-on runs beside the other two and replaces neither. It is not
+affiliated with Analog Devices or with ltspice-mcp's author, and it does not
+import ltspice-mcp.
 
 | Tool | What it adds |
 |---|---|
@@ -41,7 +47,7 @@ with `check_subcircuit2ssc`.
 
 ## Install
 
-Not on PyPI. Install from a checkout; ltspice-mcp comes in as a dependency.
+Not on PyPI. Install from a checkout.
 
 ```bash
 python -m pip install -e ".[schemdraw]"
@@ -49,11 +55,13 @@ python -m pip install -e ".[schemdraw]"
 
 ## Use with an MCP client
 
-Register both servers:
+Register the add-on beside LTspice's bridge and, for circuit checks and
+analysis, ltspice-mcp:
 
 ```json
 {
   "mcpServers": {
+    "ltspice-bridge": { "command": "<LTspice folder>/ltspice-mcp-bridge.exe" },
     "ltspice": { "command": "ltspice-mcp" },
     "ltspice-addon": { "command": "ltspice-mcp-addon" }
   }
@@ -62,14 +70,15 @@ Register both servers:
 
 `--allowed-path DIR` (repeatable) or `LTSPICE_MCP_ADDON_ALLOWED_PATHS`
 limits the folders the add-on's tools read. Without either there is no
-sandbox, as with ltspice-mcp's default.
+sandbox.
 
 Checks before and after a run (a `.step` that makes one step, a `.meas`
 crossing given a range, `db()` of a complex AC value, a run that wrote
 results although its log has an `ERROR:` line, `.meas` that failed in every
-run) belong to ltspice-mcp's lint and job receipt. They go to ltspice-mcp
-through [ksugahar/ltspice-mcp](https://github.com/ksugahar/ltspice-mcp),
-which already has them, and are not offered here.
+run) are circuit understanding: they belong to ltspice-mcp's lint and job
+receipt, are developed for it in
+[ksugahar/ltspice-mcp](https://github.com/ksugahar/ltspice-mcp), and are not
+offered here.
 
 ## Develop
 
@@ -84,13 +93,13 @@ decks recorded on MATLAB R2026a (`tests/fixtures/ssc26`).
 
 ## Scope
 
-- Only what ltspice-mcp and LTspice's own bridge lack. A tool that either
+- Only what LTspice's own bridge and ltspice-mcp lack. A tool that either
   of them gains is dropped here.
 - Only the latest LTspice.
 - Fixes to ltspice-mcp itself go to ltspice-mcp as pull requests, not here.
 
 ## Licence
 
-GPL-3.0-or-later (it builds on ltspice-mcp). The know-how package
+GPL-3.0-or-later. The know-how package
 `src/ltspice_knowhow/` is also available under the MIT licence in
 `src/ltspice_knowhow/LICENSE-MIT`.

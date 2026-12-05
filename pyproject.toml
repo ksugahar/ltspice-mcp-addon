@@ -1,21 +1,18 @@
 [project]
 name = "ltspice-mcp-addon"
 version = "0.1.0"
-description = "An add-on MCP server for ltspice-mcp: offline circuit know-how, format conversion, Simulink coupling and a subcircuit2ssc pre-check, served beside ltspice-mcp."
+description = "An add-on MCP server for LTspice, beside its own MCP bridge and ltspice-mcp: format conversion, a subcircuit2ssc pre-check and offline circuit know-how; a MATLAB client with Simulink coupling."
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "src/ltspice_knowhow/LICENSE-MIT"]
 requires-python = ">=3.11"
-keywords = ["mcp", "ltspice", "spice", "circuit-simulation", "ltspice-mcp", "add-on"]
+keywords = ["mcp", "ltspice", "spice", "circuit-simulation", "simulink", "add-on"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    # The add-on calls ltspice-mcp's public Python API (ltspice_mcp.api) and
-    # runs beside its server; numpy, spicelib and mcp come with it.
-    "ltspice-mcp>=0.8",
     "mcp>=2.3,<3.0",
     "numpy>=2.0",
 ]
@@ -28,7 +25,6 @@ test = ["pytest>=8", "schemdraw>=0.18"]
 
 [project.urls]
 Repository = "https://github.com/ksugahar/ltspice-mcp-addon"
-"ltspice-mcp" = "https://github.com/cognitohazard/ltspice-mcp"
 
 [project.scripts]
 ltspice-mcp-addon = "ltspice_mcp_addon.server:main"

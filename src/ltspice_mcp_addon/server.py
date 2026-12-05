@@ -1,9 +1,8 @@
 """stdio MCP server of the add-on.
 
-Run with ``ltspice-mcp-addon`` (or ``python -m ltspice_mcp_addon``) beside the
-``ltspice-mcp`` server. The add-on offers only what ltspice-mcp and LTspice's
-own MCP bridge do not: simulation, schematic editing and waveform reading stay
-with them.
+Run with ``ltspice-mcp-addon`` (or ``python -m ltspice_mcp_addon``) beside
+LTspice's own MCP bridge, which runs LTspice, and ltspice-mcp, which checks
+and analyses circuits. The add-on offers only what neither does.
 """
 
 from __future__ import annotations
@@ -24,9 +23,8 @@ from ltspice_mcp_addon.paths import Sandbox
 SERVER_NAME = "ltspice-mcp-addon"
 
 INSTRUCTIONS = (
-    "An add-on to the ltspice-mcp server; use the two side by side. ltspice-mcp "
-    "runs, checks and reviews the simulations, edits schematics and reads results; "
-    "this server adds check_subcircuit2ssc (what MATLAB's subcircuit2ssc will do "
+    "An add-on for LTspice, used beside LTspice's own MCP bridge (which runs "
+    "LTspice) and ltspice-mcp (which checks and analyses circuits). This server adds check_subcircuit2ssc (what MATLAB's subcircuit2ssc will do "
     "with a subcircuit) and knowhow (offline circuit know-how; "
     "op='list' names every op). It starts no simulator from a published op and "
     "writes no files."
