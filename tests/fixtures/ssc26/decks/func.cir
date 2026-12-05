@@ -1,0 +1,6 @@
+* subcircuit2ssc case func
+.subckt dut a b
+.func dbl(x) {2*x}
+R1 a b 1k
+B1 b 0 V=dbl(V(a))
+.ends dut

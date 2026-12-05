@@ -1,0 +1,5 @@
+* subcircuit2ssc case v_pwl
+.subckt dut a b
+V1 a m PWL(0 0 1u 1)
+R1 m b 1k
+.ends dut

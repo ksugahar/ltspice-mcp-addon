@@ -1,0 +1,6 @@
+* subcircuit2ssc case k_coupling
+.subckt dut a b
+L1 a 0 1m
+L2 b 0 1m
+K1 L1 L2 0.99
+.ends dut

@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_pow_op
+.subckt dut a b
+R1 a b 1k
+B1 b 0 V=V(a)**2
+.ends dut

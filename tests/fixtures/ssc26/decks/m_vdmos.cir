@@ -1,0 +1,5 @@
+* subcircuit2ssc case m_vdmos
+.subckt dut a b
+M1 a b 0 vd
+.model vd VDMOS(Vto=3 Kp=10 Rd=0.01)
+.ends dut

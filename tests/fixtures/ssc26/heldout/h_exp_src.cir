@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_exp_src
+.subckt dut a b
+V1 a m EXP(0 1 0 1u 2u 3u)
+R1 m b 1k
+.ends dut

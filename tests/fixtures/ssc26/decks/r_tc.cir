@@ -1,0 +1,4 @@
+* subcircuit2ssc case r_tc
+.subckt dut a b
+R1 a b 1k tc=0.001
+.ends dut

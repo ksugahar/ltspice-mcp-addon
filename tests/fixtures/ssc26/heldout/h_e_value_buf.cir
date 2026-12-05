@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_e_value_buf
+.subckt dut a b
+R1 a b 1k
+E1 b 0 value={buf(V(a))}
+.ends dut

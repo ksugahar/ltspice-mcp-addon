@@ -1,0 +1,4 @@
+* subcircuit2ssc case subckt_params
+.subckt dut a b params: Rval=1k
+R1 a b {Rval}
+.ends dut

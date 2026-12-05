@@ -1,0 +1,5 @@
+* subcircuit2ssc case j_njf
+.subckt dut a b
+J1 a b 0 jm
+.model jm NJF(Vto=-2 Beta=1e-3)
+.ends dut

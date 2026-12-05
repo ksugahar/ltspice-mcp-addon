@@ -1,0 +1,4 @@
+* subcircuit2ssc case port_zero
+.subckt dut a 0
+R1 a 0 1k
+.ends dut

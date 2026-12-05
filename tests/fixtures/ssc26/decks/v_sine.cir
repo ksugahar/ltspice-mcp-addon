@@ -1,0 +1,5 @@
+* subcircuit2ssc case v_sine
+.subckt dut a b
+V1 a m SINE(0 1 1k)
+R1 m b 1k
+.ends dut

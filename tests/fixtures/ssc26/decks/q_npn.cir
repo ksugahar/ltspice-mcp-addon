@@ -1,0 +1,5 @@
+* subcircuit2ssc case q_npn
+.subckt dut a b
+Q1 a b 0 qmod
+.model qmod NPN(Bf=100 Is=1e-14)
+.ends dut

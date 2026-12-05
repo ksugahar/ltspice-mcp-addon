@@ -1,0 +1,5 @@
+* subcircuit2ssc case e_laplace
+.subckt dut a b
+R1 a b 1k
+E1 b 0 a 0 laplace=1/(1+s)
+.ends dut

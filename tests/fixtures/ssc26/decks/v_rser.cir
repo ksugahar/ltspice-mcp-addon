@@ -1,0 +1,5 @@
+* subcircuit2ssc case v_rser
+.subckt dut a b
+V1 a m 1 Rser=0.1
+R1 m b 1k
+.ends dut

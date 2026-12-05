@@ -1,0 +1,4 @@
+* subcircuit2ssc case a_special
+.subckt dut a b
+A1 a 0 0 0 0 0 b 0 BUF
+.ends dut

@@ -1,0 +1,4 @@
+* subcircuit2ssc case h_l_rpar
+.subckt dut a b
+L1 a b 1m Rpar=1k
+.ends dut

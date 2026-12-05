@@ -1,0 +1,5 @@
+* subcircuit2ssc case m_nmos_l1
+.subckt dut a b
+M1 a b 0 0 nmod
+.model nmod NMOS(Level=1 Vto=1 Kp=1e-3)
+.ends dut

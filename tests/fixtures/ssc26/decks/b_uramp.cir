@@ -1,0 +1,5 @@
+* subcircuit2ssc case b_uramp
+.subckt dut a b
+R1 a b 1k
+B1 b 0 V=uramp(V(a))
+.ends dut

@@ -1,0 +1,6 @@
+* subcircuit2ssc case w_switch
+.subckt dut a b
+Vs a m 0
+W1 m b Vs wsw
+.model wsw CSW(Ron=1 Roff=1meg It=1m)
+.ends dut

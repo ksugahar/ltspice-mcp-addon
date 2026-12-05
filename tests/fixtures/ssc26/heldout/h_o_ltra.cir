@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_o_ltra
+.subckt dut a b
+O1 a 0 b 0 lmod
+.model lmod LTRA(R=0 L=1n C=1p len=1)
+.ends dut

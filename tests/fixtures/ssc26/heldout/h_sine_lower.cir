@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_sine_lower
+.subckt dut a b
+V1 a m sine(0 1 1k)
+R1 m b 1k
+.ends dut

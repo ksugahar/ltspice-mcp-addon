@@ -1,0 +1,5 @@
+* subcircuit2ssc case d_ideal
+.subckt dut a b
+D1 a b dideal
+.model dideal D(Ron=0.1 Roff=1meg Vfwd=0.7)
+.ends dut

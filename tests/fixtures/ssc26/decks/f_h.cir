@@ -1,0 +1,8 @@
+* subcircuit2ssc case f_h
+.subckt dut a b
+Vs a m 0
+R1 m b 1k
+F1 b 0 Vs 2
+H1 c 0 Vs 1k
+R2 c b 1k
+.ends dut

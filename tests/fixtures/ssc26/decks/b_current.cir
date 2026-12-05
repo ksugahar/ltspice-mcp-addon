@@ -1,0 +1,4 @@
+* subcircuit2ssc case b_current
+.subckt dut a b
+B1 a b I=V(a,b)/1k
+.ends dut

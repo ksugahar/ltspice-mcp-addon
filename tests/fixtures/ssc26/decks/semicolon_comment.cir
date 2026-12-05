@@ -1,0 +1,4 @@
+* subcircuit2ssc case semicolon_comment
+.subckt dut a b
+R1 a b 1k ; a comment
+.ends dut

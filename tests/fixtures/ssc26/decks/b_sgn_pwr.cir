@@ -1,0 +1,5 @@
+* subcircuit2ssc case b_sgn_pwr
+.subckt dut a b
+R1 a b 1k
+B1 b 0 V=sgn(V(a))*pwr(V(a),2)
+.ends dut

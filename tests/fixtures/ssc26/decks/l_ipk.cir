@@ -1,0 +1,4 @@
+* subcircuit2ssc case l_ipk
+.subckt dut a b
+L1 a b 1m Ipk=2 Rser=0
+.ends dut

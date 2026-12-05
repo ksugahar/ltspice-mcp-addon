@@ -1,0 +1,5 @@
+* subcircuit2ssc case ground_inside
+.subckt dut a b
+R1 a b 1k
+R2 b 0 1k
+.ends dut

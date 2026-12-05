@@ -1,0 +1,5 @@
+* subcircuit2ssc case v_dc_ac
+.subckt dut a b
+V1 a m DC 1 AC 1
+R1 m b 1k
+.ends dut

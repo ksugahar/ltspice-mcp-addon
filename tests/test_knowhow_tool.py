@@ -162,7 +162,7 @@ def test_stdio_server_lists_and_calls_the_tool(tmp_path):
     # A failure the tool expects says why, not only "Error executing tool".
     assert missing.is_error and "nope.cir" in missing.content[0].text
     assert neither.is_error and "exactly one of netlist" in neither.content[0].text
-    assert {"knowhow", "check_deck", "review_job"} <= names
+    assert {"knowhow", "check_deck", "check_subcircuit2ssc", "review_job"} <= names
     assert not reply.is_error
     payload = reply.structured_content  # a JSON object, not only text
     assert payload is not None

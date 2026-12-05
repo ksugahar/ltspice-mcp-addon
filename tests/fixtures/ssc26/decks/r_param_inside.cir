@@ -1,0 +1,5 @@
+* subcircuit2ssc case r_param_inside
+.subckt dut a b
+.param Rval=2k
+R1 a b {Rval}
+.ends dut

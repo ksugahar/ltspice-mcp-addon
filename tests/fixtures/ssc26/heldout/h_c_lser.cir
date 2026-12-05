@@ -1,0 +1,4 @@
+* subcircuit2ssc case h_c_lser
+.subckt dut a b
+C1 a b 1u Lser=1n
+.ends dut

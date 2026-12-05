@@ -1,0 +1,8 @@
+* subcircuit2ssc case x_nested
+.subckt inner p n
+R1 p n 1k
+.ends inner
+.subckt dut a b
+X1 a m inner
+C1 m b 1u
+.ends dut

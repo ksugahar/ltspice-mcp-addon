@@ -1,0 +1,4 @@
+* subcircuit2ssc case h_i_pulse
+.subckt dut a b
+I1 a b PULSE(0 1m 0 1n 1n 1u 2u)
+.ends dut

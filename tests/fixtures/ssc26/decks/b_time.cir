@@ -1,0 +1,5 @@
+* subcircuit2ssc case b_time
+.subckt dut a b
+R1 a b 1k
+B1 b 0 V=sin(2*pi*1k*time)
+.ends dut

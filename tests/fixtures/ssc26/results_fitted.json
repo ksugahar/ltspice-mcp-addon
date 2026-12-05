@@ -1,0 +1,732 @@
+[
+  {
+    "name": "a_special",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "dut: A1 a 0 0 0 0 0 b 0 buf"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_braces",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_buf",
+    "converted": false,
+    "error_id": "physmod:ee:spice2ssc:DoesNotExist",
+    "unsupported": [],
+    "warning_ids": [
+      "physmod:ee:spice2ssc:Creating"
+    ],
+    "build_ok": false,
+    "build_error_id": "",
+    "files": []
+  },
+  {
+    "name": "b_current",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_ddt",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_idt",
+    "converted": false,
+    "error_id": "physmod:ee:spice2ssc:DoesNotExist",
+    "unsupported": [],
+    "warning_ids": [
+      "physmod:ee:spice2ssc:Creating"
+    ],
+    "build_ok": false,
+    "build_error_id": "",
+    "files": []
+  },
+  {
+    "name": "b_if",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_limit",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_sgn_pwr",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_table",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_time",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "b_uramp",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "base_rlc",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "c_ic",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "c_rser",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "C1: rser 0.1"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "continuation",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "d_ideal",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "D1: roff = 1000000",
+      "D1: ron = 0.1",
+      "D1: vfwd = 0.7"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "d_std",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "e_laplace",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": false,
+    "build_error_id": "physmod:simscape:build:build:FailedToGenerateLib",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "e_linear",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "e_poly",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "e_table",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "e_value",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "f_h",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "func",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "g_value",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "ground_inside",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "i_dc",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "j_njf",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "k_coupling",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "l_ipk",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "L1: ipk 2",
+      "L1: rser 0"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "l_rser",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "L1: rser 0.1"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "m_nmos_l1",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "m_vdmos",
+    "converted": false,
+    "error_id": "physmod:ee:spice2ssc:UnexpectedFormat",
+    "unsupported": [],
+    "warning_ids": [
+      "physmod:ee:spice2ssc:Creating"
+    ],
+    "build_ok": false,
+    "build_error_id": "",
+    "files": []
+  },
+  {
+    "name": "numeric_nodes",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "port_zero",
+    "converted": false,
+    "error_id": "physmod:ee:spice2ssc:IllegalConnection",
+    "unsupported": [],
+    "warning_ids": [
+      "physmod:ee:spice2ssc:Creating"
+    ],
+    "build_ok": false,
+    "build_error_id": "",
+    "files": []
+  },
+  {
+    "name": "q_npn",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "r_noiseless",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "R1: noiseless"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "r_param_inside",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "r_tc",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "R1: tc 0.001"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "s_switch",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "semicolon_comment",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "R1: "
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "subckt_params",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "t_tline",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "dut: T1 a 0 b 0 td=1n z0=50"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "v_dc_ac",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "V1: ac 1"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "v_pulse",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "v_pwl",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "v_rser",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [
+      "V1: rser 0.1"
+    ],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "v_sine",
+    "converted": false,
+    "error_id": "physmod:ee:spice2ssc:DoesNotExist",
+    "unsupported": [],
+    "warning_ids": [
+      "physmod:ee:spice2ssc:Creating"
+    ],
+    "build_ok": false,
+    "build_error_id": "",
+    "files": []
+  },
+  {
+    "name": "w_switch",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc"
+    ]
+  },
+  {
+    "name": "x_nested",
+    "converted": true,
+    "error_id": "",
+    "unsupported": [],
+    "warning_ids": [
+      "MATLAB:printf:BadEscapeSequenceInFormat"
+    ],
+    "build_ok": true,
+    "build_error_id": "",
+    "files": [
+      "dut.ssc",
+      "inner.ssc"
+    ]
+  }
+]

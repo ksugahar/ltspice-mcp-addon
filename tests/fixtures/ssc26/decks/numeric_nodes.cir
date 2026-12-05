@@ -1,0 +1,5 @@
+* subcircuit2ssc case numeric_nodes
+.subckt dut 1 2
+R1 1 3 1k
+C1 3 2 1u
+.ends dut

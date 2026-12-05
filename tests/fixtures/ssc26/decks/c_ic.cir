@@ -1,0 +1,4 @@
+* subcircuit2ssc case c_ic
+.subckt dut a b
+C1 a b 1u ic=1
+.ends dut

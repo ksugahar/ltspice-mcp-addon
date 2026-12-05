@@ -1,0 +1,4 @@
+* subcircuit2ssc case h_port_gnd
+.subckt dut a gnd
+R1 a gnd 1k
+.ends dut

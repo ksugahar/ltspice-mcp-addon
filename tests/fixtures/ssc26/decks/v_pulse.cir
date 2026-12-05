@@ -1,0 +1,5 @@
+* subcircuit2ssc case v_pulse
+.subckt dut a b
+V1 a m PULSE(0 1 0 1n 1n 1u 2u)
+R1 m b 1k
+.ends dut

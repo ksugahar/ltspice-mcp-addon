@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_d_bv
+.subckt dut a b
+D1 a b dz
+.model dz D(Is=1e-14 BV=5)
+.ends dut

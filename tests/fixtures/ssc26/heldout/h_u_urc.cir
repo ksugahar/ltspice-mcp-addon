@@ -1,0 +1,5 @@
+* subcircuit2ssc case h_u_urc
+.subckt dut a b
+U1 a b 0 umod
+.model umod URC(K=2 fmax=1g)
+.ends dut

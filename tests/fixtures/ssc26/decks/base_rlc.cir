@@ -1,0 +1,6 @@
+* subcircuit2ssc case base_rlc
+.subckt dut a b
+R1 a m 1k
+L1 m n 1m
+C1 n b 1u
+.ends dut

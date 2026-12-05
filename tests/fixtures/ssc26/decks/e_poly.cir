@@ -1,0 +1,5 @@
+* subcircuit2ssc case e_poly
+.subckt dut a b
+R1 a b 1k
+E1 b 0 POLY(1) a 0 0 2
+.ends dut

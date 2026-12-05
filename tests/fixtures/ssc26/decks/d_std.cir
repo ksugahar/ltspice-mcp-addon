@@ -1,0 +1,5 @@
+* subcircuit2ssc case d_std
+.subckt dut a b
+D1 a b dmod
+.model dmod D(Is=1e-14 N=1)
+.ends dut
