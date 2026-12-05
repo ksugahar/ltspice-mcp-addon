@@ -164,3 +164,16 @@ def test_a_long_value_is_written_below_its_part() -> None:
     assert y - sl.TEXT_HEIGHT // 2 > body[3] and x == body[0]
     short = sl.Part(sl._VOLT, ("in", "0"), "V1", "1", True)
     assert {n: y for n, _t, _x, y in sl._texts(short, "R0")}[3] < body[3]
+
+
+@pytest.mark.parametrize("name", CIRCUITS)
+def test_labels_are_written_level(name: str) -> None:
+    # LTspice writes a label upright when it stands on an upright wire only.
+    asc = netlist_to_asc(_netlist(name))
+    wires = [tuple(map(int, line.split()[1:5])) for line in asc.splitlines() if line.startswith("WIRE ")]
+    flags = [line.split() for line in asc.splitlines() if line.startswith("FLAG ")]
+    for _f, x, y, net in flags:
+        if net == "0":
+            continue
+        on = [w for w in wires if sl._on((int(x), int(y)), w)]
+        assert on and any(w[1] == w[3] for w in on), (net, x, y)

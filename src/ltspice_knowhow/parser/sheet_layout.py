@@ -547,6 +547,17 @@ class _Router:
             self.letters.append(triangle)
             self._block(triangle, 4)
         self.segments: Dict[str, Set[Tuple[Point, Point]]] = {}
+        # Where each net comes from: the pin of its part nearest a source.
+        depth = signal_layers(parts)
+        self.driver: Dict[str, Point] = {}
+        ranked: Dict[str, Tuple[int, int]] = {}
+        for k, (part, at) in enumerate(zip(parts, placed)):
+            for i, node in enumerate(part.nodes):
+                rank = (depth.get(k, len(parts) + 1), k)
+                if node not in ranked or rank < ranked[node]:
+                    px, py = _turned(part.shape.pins[i], at.turn)
+                    ranked[node] = rank
+                    self.driver[node] = (at.x + px, at.y + py)
         # Keep the point in front of every pin for its own net.
         self.kept: Dict[Point, str] = {}
         for pin, outs in self.exit.items():
@@ -750,40 +761,84 @@ class _Router:
                     return False
         return True
 
-    def label(self, net: str, group: Set[Point]) -> bool:
-        """Name one wired group of ``net`` with a label on a short wire."""
-        order = [(1, 0), (-1, 0), (0, -1), (0, 1)]
-        lone = len(group) == 1
-        for reach in (1, 2, 3, 4):
-            for unit in order:
-                for x, y in sorted(group):
-                    point = (x, y)
-                    if any(o != net for o in self.used.get(point, {})):
-                        continue
-                    step = (unit[0] * GRID, unit[1] * GRID)
-                    if step in self.used.get(point, {}).get(net, set()):
-                        continue
-                    path = [point]
-                    for _ in range(reach):
-                        path.append((path[-1][0] + step[0], path[-1][1] + step[1]))
-                    if point in self.exit and path[1] not in self.exit[point]:
-                        continue
-                    if point in self.pin_net and not lone and len(self.exit[point]) == 1:
-                        continue
-                    if any(p in self.used or p in self.pin_net
-                           or self._free(net, p, step) is None for p in path[1:]):
-                        continue
-                    end = path[-1]
-                    if not self._clear(self._label_box(*end, unit, net), net, set(path)):
-                        continue
-                    self._occupy(net, path)
-                    for a, b in zip(path, path[1:]):
-                        self.segments.setdefault(net, set()).add((min(a, b), max(a, b)))
-                    self.letters.append(self._label_box(*end, unit, net))
-                    self.flags.append((*end, net))
-                    self._block(self.letters[-1], 4)
-                    return True
+    def _over_box(self, x: int, y: int, text: str) -> Box:
+        """Where LTspice writes a label standing on a horizontal wire: above it."""
+        wide = text_width(text)
+        return x - wide // 2, y - TEXT_HEIGHT - 6, x + wide - wide // 2, y - 6
+
+    def _on_wire(self, net: str, group: Set[Point]) -> bool:
+        """Label a point inside a horizontal run, nearest where the net comes from.
+
+        LTspice writes such a label level and above the line, with no extra
+        wire: the way Simulink names a signal on its line near the source.
+        """
+        across = {(GRID, 0), (-GRID, 0)}
+        source = self.driver.get(net, min(group))
+        for x, y in sorted(group, key=lambda q: (abs(q[0] - source[0]) + abs(q[1] - source[1]), q)):
+            point = (x, y)
+            if point in self.pin_net or set(self.used.get(point, {})) != {net}:
+                continue
+            if self.used[point][net] != across:
+                continue
+            box = self._over_box(x, y, net)
+            if not self._clear(box, net, {point}):
+                continue
+            self.letters.append(box)
+            self.flags.append((x, y, net))
+            self._block(box, 4)
+            return True
         return False
+
+    def label(self, net: str, group: Set[Point]) -> bool:
+        """Name one wired group of ``net``: on its wire if it can, else on a short stub."""
+        if self._on_wire(net, group):
+            return True
+        source = self.driver.get(net, min(group))
+        nearest = sorted(group, key=lambda q: (abs(q[0] - source[0]) + abs(q[1] - source[1]), q))
+        lone = len(group) == 1
+        # Level stubs first, then a step out of a pin and a level run (both
+        # written level), and upright stubs, which LTspice writes sideways, last.
+        level = [(1, 0), (-1, 0)]
+        shapes = [((), u, r) for u in level for r in (1, 2, 3, 4)]
+        shapes += [((o,), u, r) for o in [(0, -1), (0, 1)] for u in level for r in (1, 2, 3)]
+        shapes += [((), u, r) for r in (1, 2, 3, 4) for u in [(0, -1), (0, 1)]]
+        for bend, unit, reach in shapes:
+            for point in nearest:
+                path = self._stub(net, point, list(bend) + [unit] * reach, lone)
+                if path is None:
+                    continue
+                box = self._label_box(*path[-1], unit, net)
+                if not self._clear(box, net, set(path)):
+                    continue
+                self._occupy(net, path)
+                for a, b in zip(path, path[1:]):
+                    self.segments.setdefault(net, set()).add((min(a, b), max(a, b)))
+                self.letters.append(box)
+                self.flags.append((*path[-1], net))
+                self._block(box, 4)
+                return True
+        return False
+
+    def _stub(self, net: str, point: Point, units: Sequence[Point],
+              lone: bool) -> Optional[List[Point]]:
+        """The free path of ``units`` steps out of ``point``, or None."""
+        if any(o != net for o in self.used.get(point, {})):
+            return None
+        first = (units[0][0] * GRID, units[0][1] * GRID)
+        if first in self.used.get(point, {}).get(net, set()):
+            return None
+        path = [point]
+        for unit in units:
+            step = (unit[0] * GRID, unit[1] * GRID)
+            nxt = (path[-1][0] + step[0], path[-1][1] + step[1])
+            if nxt in self.used or nxt in self.pin_net or self._free(net, nxt, step) is None:
+                return None
+            path.append(nxt)
+        if point in self.exit and path[1] not in self.exit[point]:
+            return None
+        if point in self.pin_net and not lone and len(self.exit[point]) == 1:
+            return None
+        return path
 
     def straight_wires(self) -> None:
         """The routed steps as whole wires, broken where three or more meet."""
