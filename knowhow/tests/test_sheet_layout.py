@@ -177,3 +177,27 @@ def test_labels_are_written_level(name: str) -> None:
             continue
         on = [w for w in wires if sl._on((int(x), int(y)), w)]
         assert on and any(w[1] == w[3] for w in on), (net, x, y)
+
+
+def test_the_signal_source_stands_left_of_the_bias_supply() -> None:
+    # VS drives the amplifier; VCC only biases it.
+    xs = _symbol_x(netlist_to_asc(_netlist("amplifier")))
+    assert xs["VS"] < xs["C1"] and xs["VS"] < xs["VCC"]
+
+
+@pytest.mark.parametrize("name", [*CIRCUITS, "boost"])
+def test_ground_symbols_hang_downwards(name: str) -> None:
+    # LTspice turns a ground symbol along the wire it ends.
+    netlist = _netlist(name) if name in CIRCUITS else (
+        "* boost\nVIN vin 0 DC 96\nBSS gate 0 V=if((time/10u-floor(time/10u))<0.5,10,0)\n"
+        "L1 vin sw 1m\nSMAIN sw 0 gate 0 SWM\nD1 sw out DF\nCOUT out 0 245u\nRLOAD out 0 192\n"
+        ".model SWM SW(Ron=45m Vt=4)\n.model DF D\n.tran 75m\n.end\n")
+    asc = netlist_to_asc(netlist)
+    wires = [tuple(map(int, line.split()[1:5])) for line in asc.splitlines() if line.startswith("WIRE ")]
+    for line in asc.splitlines():
+        if line.startswith("FLAG ") and line.split()[3] == "0":
+            x, y = map(int, line.split()[1:3])
+            above = [w for w in wires if (x, y) in (w[:2], w[2:])
+                     and (w[2:] if w[:2] == (x, y) else w[:2])[0] == x
+                     and (w[2:] if w[:2] == (x, y) else w[:2])[1] < y]
+            assert above, (x, y)

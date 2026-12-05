@@ -14,6 +14,7 @@ exactly the nodes asked for.
 from __future__ import annotations
 
 import heapq
+import re
 import math
 import random
 from collections import deque
@@ -266,13 +267,18 @@ def _extent(part: Part, turn: str) -> Box:
 # --- placement --------------------------------------------------------------
 
 
+_SIGNAL = re.compile(r'\b(SINE|SIN|PULSE|PWL|EXP|SFFM|AC)\b', re.I)
+
+
 def signal_layers(parts: Sequence[Part]) -> Dict[int, int]:
     """How many parts each part stands from a source, along the nets.
 
     Sources are layer 0. A net that touches a source and four parts or more
     is a supply rail and leads nowhere, or every part would stand next to
-    the supply. Ground leads nowhere either. A part no source reaches has no
-    layer."""
+    the supply. Ground leads nowhere either. Where a source with a waveform
+    (SINE, PULSE, AC, ...) drives the sheet, a steady supply that feeds two
+    parts or more is a bias rail, not a start: it has no layer and its net
+    leads nowhere. A part no source reaches has no layer."""
     nets: Dict[str, Set[int]] = {}
     for i, part in enumerate(parts):
         for node in set(part.nodes):
@@ -280,7 +286,17 @@ def signal_layers(parts: Sequence[Part]) -> Dict[int, int]:
                 nets.setdefault(node, set()).add(i)
     rails = {net for net, members in nets.items()
              if len(members) >= 4 and any(parts[i].source for i in members)}
-    depth = {i: 0 for i, part in enumerate(parts) if part.source}
+    # Where a signal source drives the sheet, a supply feeding two parts or
+    # more (a bias rail) is not where the signal starts.
+    supplies = set()
+    if any(part.source and _SIGNAL.search(part.value) for part in parts):
+        for i, part in enumerate(parts):
+            if part.source and not _SIGNAL.search(part.value):
+                fed = {node for node in part.nodes if node != '0'}
+                if all(len(nets[node]) >= 3 for node in fed) and fed:
+                    supplies.add(i)
+                    rails |= fed
+    depth = {i: 0 for i, part in enumerate(parts) if part.source and i not in supplies}
     queue = deque(sorted(depth))
     while queue:
         i = queue.popleft()
@@ -536,10 +552,22 @@ class _Router:
         # Which nets stand on a point: net -> the ways its wires leave it.
         self.used: Dict[Point, Dict[str, Set[Point]]] = {}
         for (px, py), (dx, dy) in sorted(set(grounds)):
-            end = (px + dx * GRID, py + dy * GRID)
-            self.wires.append((px, py, *end))
+            path = [(px, py), (px + dx * GRID, py + dy * GRID)]
+            if dy == 0:
+                # LTspice turns the symbol along the last wire: step down too,
+                # one or two steps out from the part.
+                for reach in (1, 2):
+                    out = [(px + dx * GRID * k, py) for k in range(1, reach + 1)]
+                    down = (out[-1][0], py + GRID)
+                    if self._ground_room(out + [down]):
+                        path = [(px, py)] + out + [down]
+                        dx, dy = 0, 1
+                        break
+            end = path[-1]
+            for a, b in zip(path, path[1:]):
+                self.wires.append((*a, *b))
             self.flags.append((*end, '0'))
-            self._occupy('0', [(px, py), end])
+            self._occupy('0', path)
             triangle = _join([(end[0] - 18 * abs(dy), end[1] - 18 * abs(dx),
                                end[0] + 18 * abs(dy), end[1] + 18 * abs(dx)),
                               (min(end[0], end[0] + 18 * dx), min(end[1], end[1] + 18 * dy),
@@ -563,6 +591,14 @@ class _Router:
         for pin, outs in self.exit.items():
             for out in outs:
                 self.kept.setdefault(out, self.pin_net[pin])
+
+    def _ground_room(self, path: Sequence[Point]) -> bool:
+        """Whether a ground stub may run over ``path`` and hang a symbol below it."""
+        if any(p in self.blocked or p in self.pin_net or p in self.used for p in path):
+            return False
+        x, y = path[-1]
+        symbol = (x - 18, y, x + 18, y + 18)
+        return not any(_meet(symbol, b) for b in self.bodies + self.letters)
 
     def _block(self, box: Box, margin: int) -> None:
         x0, y0, x1, y1 = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
