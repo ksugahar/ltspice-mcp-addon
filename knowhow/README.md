@@ -9,7 +9,8 @@ Circuit know-how of ltspice-mcp-addon. The Python code is the package
 | MCP tool | `../src/ltspice_mcp_addon/knowhow_tool.py` | `knowhow(op, args)`: `op="list"` names every op; published ops start no simulator |
 | Python tests | `tests/` | Offline tests with small author-made fixtures |
 | MATLAB client | `matlab/+ltspice/` | Native MATLAB RAW/log readers, netlist and ASC editors, LTspice runners, transient-state handoff |
-| MATLAB tests | `matlab/tests/` | RAW data-safety and transient-state contract tests |
+| Simulink coupling | `matlab/+ltspice/+simulink/`, `matlab/ltspice_sfun.m` | LTspice as a sampled Simulink block, Simulink signals as PWL sources, traces back as timeseries |
+| MATLAB tests | `matlab/tests/` | RAW data-safety, transient-state contract and Simulink coupling tests |
 | Validation | `matlab/validation/` | Interval-handoff error growth study and its recorded result |
 | Documents | `docs/` | Usage, conversion-gate methodology, PyLTSpice API reference, MATLAB parity inventory |
 
@@ -44,6 +45,36 @@ addpath("knowhow/matlab")
 r = ltspice.run("circuit.cir");
 runtests("knowhow/matlab/tests")
 ```
+
+## Simulink
+
+Two ways, both in `ltspice.simulink` (add `knowhow/matlab` to the path):
+
+| Need | Use | Cost |
+|---|---|---|
+| Drive a circuit with Simulink signals, no feedback | `runWithSignals(file, InputSignals=struct("drive", ts))`, then `toTimeseries(r, "V(out)")` | one LTspice run, exact |
+| The circuit inside a Simulink loop | `buildBlock(model, Netlist=file, InputNames=..., OutputTraces=..., SampleTime_s=T)` | one LTspice run per sample |
+
+The netlist takes each input through a PWL source with a placeholder:
+`V1 in 0 PWL FILE="${drive_PWL}"`. Every placeholder needs a signal and every
+signal a placeholder.
+
+The block holds its inputs for one sample (zero-order hold), runs LTspice
+for that sample from the state the previous sample left, and outputs the
+traces at the end of the sample. The input feeds the output directly, so a
+feedback loop needs a Unit Delay. Between samples only node voltages and
+inductor currents are handed over (`ltspice.extractTransientState`; it
+refuses a subcircuit whose internal state was not saved). The handover
+error grew by about 2.4e-4 (relative) per handover in the recorded RLC study
+(`matlab/validation`). Each run writes a log beside its folder; the last
+three step folders are kept while it runs, removed when it ends well and
+kept when it fails. `runClosedLoop` reruns the circuit from t = 0 at each
+sample instead: exact, but its cost grows with the square of the steps; it
+is the reference the block is tested against.
+
+A block step cost about 2 s in the tests (one LTspice start each).
+Runs start from zero state (`.tran ... uic`), not from an operating point.
+Windows and the latest LTspice only.
 
 LTspice itself is not redistributed. Install it separately; the runners find
 `LTspice.exe` in the usual install locations or take an explicit path.

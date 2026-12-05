@@ -73,6 +73,27 @@ Radia-free equivalent, if one is wanted, would be new work here.
 - Radia CI: `.github/workflows/ltspice-data-safety.yml`,
   `tests/test_ltspice_ci_scope.py`.
 
+## Simulink coupling, rebuilt (December 2026)
+
+The LTspice-Simulink coupling belongs here, not in Radia. The parts of the
+list above that need nothing from Radia were rebuilt from the author's code
+as `matlab/+ltspice/+simulink` (MIT) on top of this folder's `+ltspice`:
+
+| Radia file | Here |
+|---|---|
+| `+radia/+simulink/runLTspice.m` | `runWithSignals.m` (placeholders checked both ways, local dependencies staged, timeseries accepted) |
+| `+radia/+simulink/runLTspiceInterval.m` | `runInterval.m` |
+| `+radia/+simulink/ltspiceSFunction.m`, `radia_ltspice_sfun.m` | `sfunction.m`, `ltspice_sfun.m` |
+| `+radia/+simulink/buildLTspiceBlock.m` | `buildBlock.m` |
+| `+radia/+simulink/runLTspiceClosedLoop.m` | `runClosedLoop.m` (held inputs, zero-state start, same sample timing as the block) |
+| `+radia/+simulink/+internal/runArtifacts.m` | `+internal/runArtifacts.m` |
+| `tests/matlab/test_ltspice_simulink_coupling.m` | `tests/test_simulink_coupling.m` (rewritten, with fixed pass criteria) |
+
+New: `toTimeseries.m`, `emptyState.m`, `+internal/stageNetlist.m`. Error
+identifiers `radia:simulink:*` became `ltspice:simulink:*`. The hysteretic
+block (Radia's `radia.MatHys*`), the PID/Optuna example (`radia.optuna`) and
+the KiCad bridge (`radia.kicad`) stay out.
+
 ## Other sources looked at
 
 - `ksugahar/spice-circuit-lab` already holds only a migration README; its code

@@ -31,6 +31,13 @@ extra. A generated Schemdraw script, when run (also by `ltspice-convert`
 on it), saves its drawing as a PDF in the working folder. Over MCP the tool
 writes no files: the converted text is in the reply.
 
+## MATLAB and Simulink
+
+`knowhow/matlab` is a MATLAB client: RAW and log readers, netlist editors,
+LTspice runners, and `ltspice.simulink`, which drives a circuit with Simulink
+signals or puts it inside a Simulink model as a sampled block. These run
+LTspice from MATLAB, not over MCP. See `knowhow/README.md`.
+
 ## Install
 
 Not on PyPI. Install from a checkout; ltspice-mcp comes in as a dependency.
