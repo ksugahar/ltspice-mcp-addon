@@ -219,3 +219,16 @@ def test_a_grounded_load_hangs_below_its_net() -> None:
     out = [int(line.split()[2]) for line in asc.splitlines() if line.startswith("FLAG ") and line.endswith(" out")]
     # The load starts at its net's wire or below it, never above.
     assert out and ys["RLOAD"] >= out[0] - 16
+
+
+def test_grounds_stand_on_one_line_at_the_foot() -> None:
+    # Series parts on top, branches in the middle, grounded parts at the foot.
+    netlist = ("* boost\nVIN vin 0 DC 96\nBSS gate 0 V=if((time/10u-floor(time/10u))<0.5,10,0)\n"
+               "L1 vin lsw 1m\nRL1 lsw sw 80m\nSMAIN sw 0 gate 0 SWM\nD1 sw out DF\n"
+               "RCOUT out cout 40m\nCOUT cout 0 245u\nRLOAD out 0 192\n"
+               ".model SWM SW(Ron=45m Vt=4)\n.model DF D\n.tran 75m\n.end\n")
+    asc = netlist_to_asc(netlist)
+    grounds = [int(line.split()[2]) for line in asc.splitlines()
+               if line.startswith("FLAG ") and line.split()[3] == "0"]
+    # The control pin's ground of the switch steps out and down beside it.
+    assert max(grounds) - min(grounds) <= 96
