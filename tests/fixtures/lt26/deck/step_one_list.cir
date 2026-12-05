@@ -1,7 +1,0 @@
-* a .step param whose list holds one value
-I1 0 a 1m
-R1 a 0 {r}
-.param r=1k
-.op
-.step param r list 2k
-.end

@@ -1,3 +1,0 @@
-C:\recording\meas_when_from.cir(5): syntax error
-.meas tran t1 WHEN V(a)=0.5 RISE=1 FROM 1m
-                                  ^^^^^^^^

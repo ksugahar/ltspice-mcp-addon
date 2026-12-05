@@ -1,7 +1,0 @@
-* a decade .step param whose start and stop are the same
-I1 0 a 1m
-R1 a 0 {r}
-.param r=1k
-.op
-.step dec param r 2k 2k 5
-.end

@@ -1,6 +1,0 @@
-* a WHEN given TO
-V1 a 0 SIN(0 1 1k)
-R1 a 0 1k
-.tran 0 5m 0 1u
-.meas tran t1 WHEN V(a)=0.5 RISE=1 TO 3m
-.end

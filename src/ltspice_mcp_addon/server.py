@@ -18,17 +18,16 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from ltspice_mcp_addon import __version__, check_deck, check_ssc, knowhow_tool, review_job
+from ltspice_mcp_addon import __version__, check_ssc, knowhow_tool
 from ltspice_mcp_addon.paths import Sandbox
 
 SERVER_NAME = "ltspice-mcp-addon"
 
 INSTRUCTIONS = (
     "An add-on to the ltspice-mcp server; use the two side by side. ltspice-mcp "
-    "runs the simulations, edits schematics and reads results; this server adds "
-    "check_deck (LTspice 26 deck checks to make before a run), review_job (what a "
-    "batch's logs say together, after a run), check_subcircuit2ssc (what MATLAB's "
-    "subcircuit2ssc will do with a subcircuit) and knowhow (offline circuit know-how; "
+    "runs, checks and reviews the simulations, edits schematics and reads results; "
+    "this server adds check_subcircuit2ssc (what MATLAB's subcircuit2ssc will do "
+    "with a subcircuit) and knowhow (offline circuit know-how; "
     "op='list' names every op). It starts no simulator from a published op and "
     "writes no files."
 )
@@ -82,28 +81,6 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
     )
 
     @server.tool(
-        name="check_deck",
-        title="Check Deck",
-        description=check_deck.DESCRIPTION,
-        annotations=read_only,
-    )
-    @explained
-    async def check_deck_tool(
-        netlist: str | None = None, path: str | None = None
-    ) -> dict[str, Any]:
-        """Check a deck given as text (netlist) or as a file (path)."""
-        if (netlist is None) == (path is None):
-            raise ValueError("give exactly one of netlist (the text) or path (a file)")
-        if path is not None:
-            file = sandbox.resolve(path)
-            text = await anyio.to_thread.run_sync(
-                lambda: file.read_text(encoding="utf-8", errors="replace")
-            )
-            reply = check_deck.check_deck_text(text)
-            return {"path": str(file), **reply}
-        return await anyio.to_thread.run_sync(check_deck.check_deck_text, netlist)
-
-    @server.tool(
         name="check_subcircuit2ssc",
         title="Check for subcircuit2ssc",
         description=check_ssc.DESCRIPTION,
@@ -123,19 +100,6 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
             )
             return {"path": str(file), **check_ssc.check_ssc_text(text)}
         return await anyio.to_thread.run_sync(check_ssc.check_ssc_text, netlist)
-
-    @server.tool(
-        name="review_job",
-        title="Review Job Logs",
-        description=review_job.DESCRIPTION,
-        annotations=read_only,
-    )
-    @explained
-    async def review_job_tool(paths: list[str]) -> dict[str, Any]:
-        """Review the LTspice logs in these files or folders."""
-        if not paths:
-            raise ValueError("give at least one log file or folder")
-        return await anyio.to_thread.run_sync(review_job.review, list(paths), sandbox)
 
     return server
 

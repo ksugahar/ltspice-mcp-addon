@@ -8,9 +8,7 @@ stay there.
 
 | Tool | What it adds |
 |---|---|
-| `check_deck` | Before a run: LTspice 26 behaviours that ltspice-mcp's lint does not catch, each recorded on LTspice 26.1. Errors LTspice stops on (a `.step` that makes one step; a `.meas` WHEN/TRIG/TARG given FROM or TO) and warnings where it runs but gives another number than meant (`db()` of a complex value in an AC `.meas`; MAX/MIN/PP/AVG of a signed AC expression; two `.step` lines beside `.op`). |
 | `check_subcircuit2ssc` | Before converting an LTspice subcircuit to Simscape with MATLAB's `subcircuit2ssc` (Simscape Electrical): whether the converter stops (`buf()`, `inv()`, `idt()`, `SINE`, a `VDMOS` model, a port named `0`, ...), converts something `ssc_build` then refuses (`laplace=`), or leaves parts out (`Rser`, `AC`, ideal-diode parameters, `T` / `A` / `O` / `U` devices, `;` comments). Recorded on MATLAB R2026a for 68 decks (`tests/fixtures/ssc26`). |
-| `review_job` | After a run: what a batch's LTspice logs say together. Runs that wrote results although their log has an `ERROR:` line (a floating node), and `.meas` that failed in every run or in some. |
 | `knowhow` | Offline circuit know-how: ASC / CIR / Schemdraw conversion, node-name-invariant topology comparison, `.measure` log summaries, operation reading of a netlist, solver-neutral review gates, design seeds, SPICE simulator theory. `op="list"` names every op. |
 
 ## Conversion between netlist, schematic and Schemdraw
@@ -66,8 +64,12 @@ Register both servers:
 limits the folders the add-on's tools read. Without either there is no
 sandbox, as with ltspice-mcp's default.
 
-A typical round: `check_deck` on the deck, `run_experiments` in
-ltspice-mcp, then `review_job` on the job's output folder.
+Checks before and after a run (a `.step` that makes one step, a `.meas`
+crossing given a range, `db()` of a complex AC value, a run that wrote
+results although its log has an `ERROR:` line, `.meas` that failed in every
+run) belong to ltspice-mcp's lint and job receipt. They go to ltspice-mcp
+through [ksugahar/ltspice-mcp](https://github.com/ksugahar/ltspice-mcp),
+which already has them, and are not offered here.
 
 ## Develop
 
@@ -76,8 +78,8 @@ python -m pip install -e ".[test]"
 python -m pytest
 ```
 
-`tests/` holds the add-on's own tests; `check_deck` and `review_job` are
-tested on decks and logs recorded on LTspice 26.1.1 (`tests/fixtures/lt26`).
+`tests/` holds the add-on's own tests; `check_subcircuit2ssc` is tested on
+decks recorded on MATLAB R2026a (`tests/fixtures/ssc26`).
 `knowhow/tests` is the know-how package's suite.
 
 ## Scope

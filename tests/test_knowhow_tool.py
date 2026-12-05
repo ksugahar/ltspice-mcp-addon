@@ -150,8 +150,8 @@ def test_stdio_server_lists_and_calls_the_tool(tmp_path):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             names = {tool.name for tool in (await session.list_tools()).tools}
-            missing = await session.call_tool("check_deck", {"path": str(tmp_path / "nope.cir")})
-            neither = await session.call_tool("check_deck", {})
+            missing = await session.call_tool("check_subcircuit2ssc", {"path": str(tmp_path / "nope.cir")})
+            neither = await session.call_tool("check_subcircuit2ssc", {})
             reply = await session.call_tool(
                 "knowhow",
                 {"op": "compare_topology", "args": {"netlist_a": RC, "netlist_b": RC}},
@@ -162,7 +162,7 @@ def test_stdio_server_lists_and_calls_the_tool(tmp_path):
     # A failure the tool expects says why, not only "Error executing tool".
     assert missing.is_error and "nope.cir" in missing.content[0].text
     assert neither.is_error and "exactly one of netlist" in neither.content[0].text
-    assert {"knowhow", "check_deck", "check_subcircuit2ssc", "review_job"} <= names
+    assert {"knowhow", "check_subcircuit2ssc"} == names
     assert not reply.is_error
     payload = reply.structured_content  # a JSON object, not only text
     assert payload is not None

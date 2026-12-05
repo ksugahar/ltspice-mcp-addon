@@ -1,7 +1,7 @@
 [project]
 name = "ltspice-mcp-addon"
 version = "0.1.0"
-description = "An add-on MCP server for ltspice-mcp: offline circuit know-how, pre-run deck checks and post-run job review, served beside ltspice-mcp."
+description = "An add-on MCP server for ltspice-mcp: offline circuit know-how, format conversion, Simulink coupling and a subcircuit2ssc pre-check, served beside ltspice-mcp."
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "src/ltspice_knowhow/LICENSE-MIT"]
