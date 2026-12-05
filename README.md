@@ -37,6 +37,20 @@ Register both servers:
 limits the folders the add-on's tools read. Without either there is no
 sandbox, as with ltspice-mcp's default.
 
+A typical round: `check_deck` on the deck, `run_experiments` in
+ltspice-mcp, then `review_job` on the job's output folder.
+
+## Develop
+
+```bash
+python -m pip install -e ".[test]"
+python -m pytest
+```
+
+`tests/` holds the add-on's own tests; `check_deck` and `review_job` are
+tested on decks and logs recorded on LTspice 26.1.1 (`tests/fixtures/lt26`).
+`knowhow/tests` is the know-how package's suite.
+
 ## Scope
 
 - Only what ltspice-mcp and LTspice's own bridge lack. A tool that either
