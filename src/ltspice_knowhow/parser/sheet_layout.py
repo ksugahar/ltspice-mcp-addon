@@ -315,6 +315,8 @@ class _Placer:
 
     # The cost of a cell's distance from the column of the part's layer.
     FLOW = 0.4
+    # The cost, per row, of a grounded part standing above the rest of its net.
+    HANG = 0.5
 
     def __init__(self, parts: Sequence[Part], seed: int):
         self.parts = parts
@@ -328,6 +330,7 @@ class _Placer:
                 if node != '0':
                     self.nets.setdefault(node, []).append((i, pin))
         self.touching = [sorted({n for n in p.nodes if n != '0'}) for p in parts]
+        self.grounded = [[k for k, n in enumerate(p.nodes) if n == '0'] for p in parts]
         self.offsets = [
             {t: self._pin_offsets(p, t) for t in p.shape.turns} for p in parts
         ]
@@ -376,7 +379,17 @@ class _Placer:
             return 0.0
         # A net that is only just not straight costs a bend.
         bend = 0.15 if min(max(xs) - min(xs), max(ys) - min(ys)) > 0.05 else 0.0
-        return (max(xs) - min(xs)) + (max(ys) - min(ys)) + bend
+        # A grounded part hangs from its net: a row above every other part
+        # on the net leaves its ground symbol floating over the net's wire.
+        hang = 0
+        members = self.nets[net]
+        rows = [self.cell[i][1] for i, _pin in members]
+        for i, _pin in members:
+            if self.grounded[i]:
+                below = [r for (j, _p), r in zip(members, rows) if j != i]
+                if below:
+                    hang += max(0, min(below) - self.cell[i][1])
+        return (max(xs) - min(xs)) + (max(ys) - min(ys)) + bend + self.HANG * hang
 
     def _part_cost(self, i: int) -> float:
         cost = self.own[i][self.turn[i]]

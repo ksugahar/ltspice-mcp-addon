@@ -201,3 +201,21 @@ def test_ground_symbols_hang_downwards(name: str) -> None:
                      and (w[2:] if w[:2] == (x, y) else w[:2])[0] == x
                      and (w[2:] if w[:2] == (x, y) else w[:2])[1] < y]
             assert above, (x, y)
+
+
+def test_a_grounded_load_hangs_below_its_net() -> None:
+    netlist = ("* boost\nVIN vin 0 DC 96\nBSS gate 0 V=if((time/10u-floor(time/10u))<0.5,10,0)\n"
+               "L1 vin lsw 1m\nRL1 lsw sw 80m\nSMAIN sw 0 gate 0 SWM\nD1 sw out DF\n"
+               "RCOUT out cout 40m\nCOUT cout 0 245u\nRLOAD out 0 192\n"
+               ".model SWM SW(Ron=45m Vt=4)\n.model DF D\n.tran 75m\n.end\n")
+    asc = netlist_to_asc(netlist)
+    ys = {}
+    last = None
+    for line in asc.splitlines():
+        if line.startswith("SYMBOL "):
+            last = int(line.split()[3])
+        elif line.startswith("SYMATTR InstName ") and last is not None:
+            ys[line.split()[2]] = last
+    out = [int(line.split()[2]) for line in asc.splitlines() if line.startswith("FLAG ") and line.endswith(" out")]
+    # The load starts at its net's wire or below it, never above.
+    assert out and ys["RLOAD"] >= out[0] - 16
