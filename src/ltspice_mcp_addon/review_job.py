@@ -66,12 +66,19 @@ def read_log(path: Path) -> dict[str, Any]:
     }
 
 
+def _is_run_log(path: Path) -> bool:
+    """A simulator's log of a run: not empty, and not the captured console
+    output that ltspice-mcp keeps beside it (``*.exe.log``)."""
+    return not path.name.casefold().endswith(".exe.log") and path.stat().st_size > 0
+
+
 def _logs(paths: list[str], sandbox: Sandbox) -> list[Path]:
     found: list[Path] = []
     for value in paths:
         path = sandbox.resolve(value)
         if path.is_dir():
-            found.extend(sorted(path.rglob("*.log"))[: LOG_CAP - len(found)])
+            logs = (p for p in sorted(path.rglob("*.log")) if _is_run_log(p))
+            found.extend(list(logs)[: LOG_CAP - len(found)])
         elif path.is_file():
             found.append(path)
         else:

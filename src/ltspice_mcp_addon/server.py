@@ -47,7 +47,9 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
             open_world_hint=False,
         ),
     )
-    async def knowhow(op: str = knowhow_tool.LIST_OP, args: dict[str, Any] | None = None) -> dict:
+    async def knowhow(
+        op: str = knowhow_tool.LIST_OP, args: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Run one know-how op; op='list' names every op with its arguments."""
         return await anyio.to_thread.run_sync(knowhow_tool.run_op, op, dict(args or {}), sandbox)
 
@@ -64,7 +66,9 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
         description=check_deck.DESCRIPTION,
         annotations=read_only,
     )
-    async def check_deck_tool(netlist: str | None = None, path: str | None = None) -> dict:
+    async def check_deck_tool(
+        netlist: str | None = None, path: str | None = None
+    ) -> dict[str, Any]:
         """Check a deck given as text (netlist) or as a file (path)."""
         if (netlist is None) == (path is None):
             raise ValueError("give exactly one of netlist (the text) or path (a file)")
@@ -83,7 +87,7 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
         description=review_job.DESCRIPTION,
         annotations=read_only,
     )
-    async def review_job_tool(paths: list[str]) -> dict:
+    async def review_job_tool(paths: list[str]) -> dict[str, Any]:
         """Review the LTspice logs in these files or folders."""
         if not paths:
             raise ValueError("give at least one log file or folder")

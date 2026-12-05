@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import json
 import re
 import sys
 
@@ -160,5 +159,6 @@ def test_stdio_server_lists_and_calls_the_tool(tmp_path):
     names, reply = anyio.run(session_run)
     assert {"knowhow", "check_deck", "review_job"} <= names
     assert not reply.is_error
-    payload = reply.structured_content or json.loads(reply.content[0].text)
+    payload = reply.structured_content  # a JSON object, not only text
+    assert payload is not None
     assert payload["result"]["equivalent"] is True

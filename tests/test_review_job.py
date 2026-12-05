@@ -98,3 +98,12 @@ def test_every_measured_form_counts_as_measured():
     row = read_log(DECK / "meas_when_td.log")
     assert row["measured"] == ["t1", "t2", "t3", "t4"]
     assert row["errors"] == [] and row["failed"] == []
+
+
+def test_console_captures_and_empty_logs_are_not_runs(tmp_path):
+    _batch(tmp_path, "meas_failed", 1)
+    (tmp_path / "case000" / "run.exe.log").write_text("ERROR: not a run log\n", encoding="utf-8")
+    (tmp_path / "case000" / "empty.log").write_bytes(b"")
+    reply = review([str(tmp_path)])
+    assert reply["logs"] == 1
+    assert {o["kind"] for o in reply["observations"]} == {"meas_failed_in_every_run"}
