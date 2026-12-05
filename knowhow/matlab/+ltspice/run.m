@@ -165,7 +165,7 @@ end
 end
 
 function writeText(path, text)
-file = fopen(path, 'w');
+file = fopen(path,'w','n','UTF-8');
 if file < 0
     error("ltspice:Write", "Could not write %s.", path);
 end

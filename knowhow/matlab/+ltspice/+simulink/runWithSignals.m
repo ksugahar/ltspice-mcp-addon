@@ -9,6 +9,7 @@ function result = runWithSignals(netlistFile, options)
 %
 %       V1 in 0 PWL FILE="${drive_PWL}"
 %
+%   FILE may be an .asc schematic; LTspice turns it into a netlist first.
 %   Local .include/.lib files of FILE are staged with it. RESULT is the
 %   ltspice.run result plus input_pwl; ltspice.simulink.toTimeseries turns
 %   its traces back into timeseries.
@@ -28,6 +29,8 @@ end
 if ~isfolder(folder)
     mkdir(folder);
 end
+netlistFile = ltspice.simulink.internal.resolveNetlist(netlistFile, "", folder, ...
+    Executable=options.Executable);
 source = options.DependenciesFrom;
 if strlength(source) == 0
     source = netlistFile;

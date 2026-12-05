@@ -78,7 +78,7 @@ classdef SpiceEditor < handle
         function addLibrarySearchPaths(obj,varargin),obj.LibraryPaths=[obj.LibraryPaths,string(varargin)];end
         function path=findLibrary(obj,name),candidates=[fullfile(fileparts(obj.SourcePath),name),fullfile(obj.LibraryPaths,name)];index=find(isfile(candidates),1);if isempty(index),path="";else,path=candidates(index);end,end
         function circuit=getSubcircuitNamed(obj,name)
-            lines=splitlines(obj.Text);definitions=obj.subcircuitDefinitions(lines);matches=find(strcmpi([definitions.name],name));if isempty(matches),circuit=[];return,end,if numel(matches)>1,error("ltspice:AmbiguousSubcircuit","Subcircuit is defined more than once: %s",name);end,definition=definitions(matches);block=join(lines(definition.first:definition.last),obj.LineEnding);path=string(tempname(tempdir))+"_"+matlab.lang.makeValidName(char(name))+".cir";f=fopen(path,'w');c=onCleanup(@()fclose(f));fprintf(f,'%s%s.end',block,obj.LineEnding);clear c;circuit=ltspice.SpiceCircuit(path);
+            lines=splitlines(obj.Text);definitions=obj.subcircuitDefinitions(lines);matches=find(strcmpi([definitions.name],name));if isempty(matches),circuit=[];return,end,if numel(matches)>1,error("ltspice:AmbiguousSubcircuit","Subcircuit is defined more than once: %s",name);end,definition=definitions(matches);block=join(lines(definition.first:definition.last),obj.LineEnding);path=string(tempname(tempdir))+"_"+matlab.lang.makeValidName(char(name))+".cir";f=fopen(path,'w','n','UTF-8');c=onCleanup(@()fclose(f));fprintf(f,'%s%s.end',block,obj.LineEnding);clear c;circuit=ltspice.SpiceCircuit(path);
         end
         function circuit=getSubcircuit(obj,instanceName),line=obj.componentLine(instanceName);parts=split(strtrim(line));parameter=find(contains(parts,"="),1);marker=find(strcmpi(parts,"params:"),1);cutoff=[parameter,marker];cutoff=cutoff(cutoff>0);if isempty(cutoff),index=numel(parts);else,index=min(cutoff)-1;end,model=parts(index);circuit=obj.getSubcircuitNamed(model);if isempty(circuit),error("ltspice:SubcircuitNotFound","Subcircuit not found: %s",model);end,end
         function circuits=modifiedSubcircuits(~),circuits={};end
@@ -111,7 +111,7 @@ classdef SpiceEditor < handle
         function saveAs(obj,path)
             arguments, obj; path (1,1) string, end
             folder=fileparts(path); if strlength(folder)>0 && ~isfolder(folder), mkdir(folder); end
-            f=fopen(path,'w'); if f<0, error("ltspice:Write","Cannot write %s",path); end
+            f=fopen(path,'w','n','UTF-8'); if f<0, error("ltspice:Write","Cannot write %s",path); end
             c=onCleanup(@()fclose(f)); fprintf(f,'%s',obj.Text); clear c
         end
         function writeNetlist(obj,path),obj.saveAs(path);end

@@ -47,7 +47,7 @@ end
 function writeLine(path,text,mode)
 folder=fileparts(path);
 if strlength(folder)>0&&~isfolder(folder),mkdir(folder);end
-file=fopen(path,mode);
+file=fopen(path,mode,'n','UTF-8');
 if file<0,error("ltspice:simulink:RunArtifactLog","Could not write the run log %s.",path);end
 cleanup=onCleanup(@()fclose(file));
 fprintf(file,'%s\n',text);

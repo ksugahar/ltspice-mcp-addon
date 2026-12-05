@@ -30,7 +30,7 @@ for path = manifest.local_files(:)'
     end
 end
 staged = fullfile(folder, name);
-handle = fopen(staged, 'w');
+handle = fopen(staged,'w','n','UTF-8');
 if handle < 0
     error("ltspice:simulink:Write", "Could not write %s.", staged);
 end

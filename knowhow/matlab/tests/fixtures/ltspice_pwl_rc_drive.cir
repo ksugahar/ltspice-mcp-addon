@@ -1,0 +1,7 @@
+* the circuit of ltspice_pwl_rc_drive.asc as a netlist
+V1 in 0 PWL FILE="${drive_PWL}"
+R1 in out 1k
+C1 out 0 1u
+.tran 0 1m 0 5u
+.save V(in) V(out)
+.end

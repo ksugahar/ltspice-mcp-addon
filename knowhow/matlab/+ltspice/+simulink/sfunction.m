@@ -8,9 +8,12 @@ function sfunction(block)
 %   outputs the traces at the end of that sample. The input feeds the
 %   output directly, so a feedback loop needs a Unit Delay.
 %
-%   Dialog parameters: 1 netlist, 2 input names, 3 output traces,
-%   4 sample time [s], 5 artifact root folder, 6 maximum LTspice step [s],
-%   7 timeout per run [s], 8 LTspice executable ("" finds it).
+%   Dialog parameters: 1 netlist (.cir/.net/.sp or an .asc schematic; a
+%   relative path is taken from the model file's folder), 2 input names,
+%   3 output traces, 4 sample time [s], 5 artifact root folder ("" puts
+%   it under tempdir), 6 maximum LTspice step [s], 7 timeout per run [s],
+%   8 LTspice executable ("" finds it). The library block made by
+%   ltspice.simulink.makeLibrary sets them from its mask.
 %
 %   Each run writes one log FOLDER/<block path>.log. The last three step
 %   folders are kept while the run goes on; a run that ends well removes
@@ -50,19 +53,24 @@ end
 function start(b)
 b.Dwork(1).Data = 0;
 root = string(b.DialogPrm(5).Data);
+if strlength(root) == 0
+    root = fullfile(tempdir, "ltspice_simulink");
+end
 if ~isfolder(root)
     mkdir(root);
 end
 logPath = ltspice.simulink.internal.runArtifacts("logpath", root, b.BlockHandle);
 entry = struct("state", ltspice.simulink.emptyState(), "pending_state", [], ...
     "pending_output", [], "has_pending", false, "folder", string(tempname(root)), ...
-    "log_path", logPath, "kept", strings(0, 1), "keep_count", 3, "failed", false);
+    "log_path", logPath, "kept", strings(0, 1), "keep_count", 3, "failed", false, ...
+    "netlist", "");
+mkdir(entry.folder);
+entry.netlist = netlistOf(b, entry.folder);
 ltspice.simulink.internal.runArtifacts("begin", logPath, sprintf( ...
     'schema=ltspice_knowhow.simulink.block_run.v1 block=%s netlist=%s sample_time_s=%.17g started=%s artifacts=%s kept_steps=%d', ...
-    getfullname(b.BlockHandle), string(b.DialogPrm(1).Data), b.DialogPrm(4).Data, ...
+    getfullname(b.BlockHandle), entry.netlist, b.DialogPrm(4).Data, ...
     string(datetime("now", "TimeZone", "local"), "yyyy-MM-dd'T'HH:mm:ssXXX"), ...
     entry.folder, entry.keep_count));
-mkdir(entry.folder);
 storage("set", key(b), entry);
 end
 
@@ -79,7 +87,7 @@ stepFolder = fullfile(entry.folder, sprintf("step_%06d", k));
 u = b.InputPort(1).Data(:);
 try
     started = tic;
-    r = ltspice.simulink.runInterval(string(b.DialogPrm(1).Data), inputNames, u, entry.state, ...
+    r = ltspice.simulink.runInterval(entry.netlist, inputNames, u, entry.state, ...
         Duration_s=b.DialogPrm(4).Data, OutputDirectory=stepFolder, ...
         MaxStep_s=b.DialogPrm(6).Data, Timeout_s=b.DialogPrm(7).Data, ...
         Executable=string(b.DialogPrm(8).Data));
@@ -139,6 +147,9 @@ entry = state.entry;
 if ~isfolder(entry.folder)
     mkdir(entry.folder);
 end
+if ~isfile(entry.netlist)
+    entry.netlist = netlistOf(b, entry.folder);  % a converted schematic went with its run
+end
 storage("set", key(b), entry);
 end
 
@@ -160,6 +171,13 @@ if strlength(logPath) > 0
         sprintf('finished failed=%d artifacts_retained=%d', failed, failed));
 end
 ltspice.simulink.internal.runArtifacts("finish", folder, failed);
+end
+
+function netlist = netlistOf(b, folder)
+model = bdroot(b.BlockHandle);
+base = string(fileparts(get_param(model, 'FileName')));
+netlist = ltspice.simulink.internal.resolveNetlist(string(b.DialogPrm(1).Data), base, folder, ...
+    Executable=string(b.DialogPrm(8).Data));
 end
 
 function answer = names(value)

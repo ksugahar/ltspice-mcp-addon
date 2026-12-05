@@ -21,6 +21,6 @@ text=regexprep(text,'(?im)^[\t ]*\.ic(?=\s|$)[^\r\n]*\r?\n?',"");
 if isempty(directives),ending=".end";else,ending=join(directives,newline)+newline+".end";end
 text=regexprep(text,endPattern,ending,'once');
 folder=fileparts(destination);if strlength(folder)>0&&~isfolder(folder),mkdir(folder);end
-f=fopen(destination,'w');if f<0,error("ltspice:Write","Cannot write %s",destination);end;c=onCleanup(@()fclose(f));fprintf(f,'%s',text);clear c
+f=fopen(destination,'w','n','UTF-8');if f<0,error("ltspice:Write","Cannot write %s",destination);end;c=onCleanup(@()fclose(f));fprintf(f,'%s',text);clear c
 info=struct("schema","ltspice.state_netlist.v1","path",destination,"state_time_s",state.time_s,"duration_s",options.Duration_s);
 end

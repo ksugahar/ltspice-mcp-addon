@@ -10,7 +10,8 @@ Circuit know-how of ltspice-mcp-addon. The Python code is the package
 | Python tests | `tests/` | Offline tests with small author-made fixtures |
 | MATLAB client | `matlab/+ltspice/` | Native MATLAB RAW/log readers, netlist and ASC editors, LTspice runners, transient-state handoff |
 | Simulink coupling | `matlab/+ltspice/+simulink/`, `matlab/ltspice_sfun.m` | LTspice as a sampled Simulink block, Simulink signals as PWL sources, traces back as timeseries |
-| MATLAB tests | `matlab/tests/` | RAW data-safety, transient-state contract and Simulink coupling tests |
+| MATLAB tests | `matlab/tests/` | RAW data-safety, transient-state contract, Simulink coupling and example-model tests |
+| Simulink examples | `matlab/examples/` | block library and an RC control model |
 | Validation | `matlab/validation/` | Interval-handoff error growth study and its recorded result |
 | Documents | `docs/` | Usage, conversion-gate methodology, PyLTSpice API reference, MATLAB parity inventory |
 
@@ -72,6 +73,18 @@ kept when it fails. `runClosedLoop` reruns the circuit from t = 0 at each
 sample instead: exact, but its cost grows with the square of the steps; it
 is the reference the block is tested against.
 
+The netlist may also be an `.asc` schematic (LTspice turns it into a
+netlist once per run). In a block, a relative netlist path is taken relative
+to the model file, so a model and its circuit can move together.
+
+`matlab/examples/` holds `ltspice_lib.slx`, a library with the masked block
+"LTspiceCircuit", and `ltspice_rc_control.slx`, an RC plant under P control
+(reference 1 V, gain 2, 1 ms samples). Add `knowhow/matlab` and the examples
+folder to the path, open the model and press Run. Both are rebuilt by
+`ltspice.simulink.makeExamples(folder)`.
+
+The block is a Level-2 MATLAB S-function, tested in normal mode; it does
+not support Rapid Accelerator or code generation.
 A block step cost about 2 s in the tests (one LTspice start each).
 Runs start from zero state (`.tran ... uic`), not from an operating point.
 Windows and the latest LTspice only.
