@@ -230,7 +230,7 @@ def _below(part: Part, turn: str, box: Box) -> int:
     for i, node in enumerate(part.nodes):
         px, py = _turned(part.shape.pins[i], turn)
         if _facing(part, i, turn)[1] == 1:
-            low = max(low, py + (48 if node == '0' else 2 * GRID))
+            low = max(low, py + (48 if node == '0' else GRID))
     return low
 
 
