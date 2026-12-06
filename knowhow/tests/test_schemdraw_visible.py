@@ -53,6 +53,13 @@ def test_only_unknown_symbols_are_boxed(name: str) -> None:
     assert not [part for part in boxed if part[0].upper() in "RCLDVIBQ"], boxed
 
 
+def test_a_waveform_source_shows_its_plus_pin() -> None:
+    """schemdraw draws no + on a sine or pulse source; the script adds one."""
+    script = netlist_to_schemdraw(_netlist("amplifier"), "amplifier")
+    sine = [line for line in script.splitlines() if "elm.SourceSin()" in line]
+    assert sine and all(".label('+'," in line for line in sine)
+
+
 def test_writing_the_script_needs_no_schemdraw() -> None:
     code = (
         "import sys; sys.modules['schemdraw'] = None\n"

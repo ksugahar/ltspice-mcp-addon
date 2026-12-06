@@ -92,8 +92,13 @@ def body(kinds: Sequence[str], parts: Sequence[sl.Part], sheet: sl.Drawing) -> L
             a, b = _point(*first), _point(*second)
             theta = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
             middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            # schemdraw marks no polarity on a waveform source: a + beside
+            # the lead of its + pin, outside the circle (after the name, which
+            # readers take from the first label).
+            plus = (".label('+', loc='center', ofst=(0.75, 0.3), halign='center', valign='center', fontsize=14)"
+                    if cls in _WAVE.values() else '')
             out.append(f'    elm.{cls}{polar}.endpoints({a}, {b})'
-                       + _labels(part, at, 'center', middle, theta))
+                       + _labels(part, at, 'center', middle, theta) + plus)
         elif kind in _THREE_PIN and len(pins) == 3 and at.turn in ('R0', 'M0'):
             cls, anchors = _THREE_PIN[kind]
             var = f'p{k}'
