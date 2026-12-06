@@ -590,24 +590,28 @@ def _columns(cells: Sequence[Tuple[int, int]], pieces: Sequence[Sequence[Box]],
     A column keeps ``gap`` from what earlier columns draw beside what it
     draws, and only from that: a part's body, its name and its value each
     count in their own rows, so a long value pushes the next column aside
-    only where it is written. Columns stay at least four grid steps apart."""
+    only where it is written. Two texts need only half a grid step between
+    their lines; a text box already holds the line's spacing. Columns stay
+    at least four grid steps apart."""
     out: Dict[int, int] = {}
-    # The right edge, top and bottom of each piece already placed.
-    done: List[Tuple[int, int, int]] = []
+    # The right edge, top and bottom of each piece already placed, and
+    # whether it is a text (every piece after a part's first).
+    done: List[Tuple[int, int, int, bool]] = []
     previous: Optional[int] = None
     for line in sorted({c[0] for c in cells}):
-        mine = [(box, ys[r]) for boxes, (c, r) in zip(pieces, cells) if c == line
-                for box in boxes]
-        want = max(-box[0] for box, _y in mine)
-        for box, y in mine:
+        mine = [(box, ys[r], k > 0) for boxes, (c, r) in zip(pieces, cells) if c == line
+                for k, box in enumerate(boxes)]
+        want = max(-box[0] for box, _y, _t in mine)
+        for box, y, text in mine:
             top, bottom = y + box[1], y + box[3]
-            for right, other_top, other_bottom in done:
-                if other_top < bottom + GRID and top < other_bottom + GRID:
+            for right, other_top, other_bottom, other_text in done:
+                margin = GRID // 2 if text and other_text else GRID
+                if other_top < bottom + margin and top < other_bottom + margin:
                     want = max(want, right + gap - box[0])
         if previous is not None:
             want = max(want, previous + 4 * GRID)
         out[line] = previous = GRID * math.ceil(want / GRID)
-        done += [(previous + box[2], y + box[1], y + box[3]) for box, y in mine]
+        done += [(previous + box[2], y + box[1], y + box[3], text) for box, y, text in mine]
     return out
 
 

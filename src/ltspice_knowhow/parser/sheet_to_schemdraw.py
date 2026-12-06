@@ -145,7 +145,7 @@ _PIN_BOX = [
     '            for n, (pin, edge, mark) in enumerate(pins, 1):',
     '                if pin != edge:',
     '                    self.segments.append(Segment([edge, pin]))',
-    '                self.segments.append(SegmentText(mark, str(n), fontsize=8))',
+    '                self.segments.append(SegmentText(mark, str(n), fontsize=11))',
     '                self.anchors[str(n)] = pin',
     '',
 ]
