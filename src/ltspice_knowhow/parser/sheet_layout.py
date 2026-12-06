@@ -667,8 +667,8 @@ class _Router:
             path = [(px, py), (px + dx * GRID, py + dy * GRID)]
             if dy == 0:
                 # LTspice turns the symbol along the last wire: step down too,
-                # one or two steps out from the part.
-                for reach in (1, 2):
+                # one to three steps out from the part.
+                for reach in (1, 2, 3):
                     out = [(px + dx * GRID * k, py) for k in range(1, reach + 1)]
                     down = (out[-1][0], py + GRID)
                     if self._ground_room(out + [down]):
@@ -676,7 +676,10 @@ class _Router:
                         dx, dy = 0, 1
                         break
             end = path[-1]
-            for a, b in zip(path, path[1:]):
+            # One wire out, one down: no break where nothing meets.
+            corners = [path[0]] + [q for k, q in enumerate(path[1:-1], 1)
+                                   if (path[k - 1][0] == q[0]) != (q[0] == path[k + 1][0])] + [end]
+            for a, b in zip(corners, corners[1:]):
                 self.wires.append((*a, *b))
             self.flags.append((*end, '0'))
             self._occupy('0', path)
@@ -710,7 +713,12 @@ class _Router:
             return False
         x, y = path[-1]
         symbol = (x - 18, y, x + 18, y + 18)
-        return not any(_meet(symbol, b) for b in self.bodies + self.letters)
+        if any(_meet(symbol, b) for b in self.bodies + self.letters):
+            return False
+        # Nor in front of another pin: that pin's wire must get out.
+        return not any(symbol[0] - 4 <= ox <= symbol[2] + 4 and symbol[1] - 4 <= oy <= symbol[3] + 4
+                       for pin, outs in self.exit.items() if self.pin_net.get(pin) != '0'
+                       for ox, oy in outs)
 
     def _block(self, box: Box, margin: int) -> None:
         x0, y0, x1, y1 = (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
