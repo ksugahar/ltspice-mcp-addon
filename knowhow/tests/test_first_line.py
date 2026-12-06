@@ -8,7 +8,6 @@ import pytest
 from ltspice_knowhow.cli import _count_components
 from ltspice_knowhow.parser.asc_parser import _find_ltspice_exe, _has_interactive_windows_desktop
 from ltspice_knowhow.parser.netlist_to_asc import NetlistParser, without_title
-from ltspice_knowhow.symbolic import clean_netlist_for_lcapy
 
 REST = "V1 in 0 1\nR1 in out 1k\nC1 out 0 1n\n.tran 1m\n.end\n"
 TITLES = [
@@ -34,7 +33,6 @@ def test_a_title_is_no_part(title: str) -> None:
     assert [c.name for c in parser.components] == ["V1", "R1", "C1"]
     assert parser.title == title
     assert _count_components(f"{title}\n{REST}") == 3
-    assert len(clean_netlist_for_lcapy(f"{title}\n{REST}").splitlines()) == 3
 
 
 @pytest.mark.parametrize("part", PARTS)

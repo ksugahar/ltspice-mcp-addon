@@ -24,10 +24,11 @@ SERVER_NAME = "ltspice-mcp-addon"
 
 INSTRUCTIONS = (
     "An add-on for LTspice, used beside LTspice's own MCP bridge (which runs "
-    "LTspice) and ltspice-mcp (which checks and analyses circuits). This server adds check_subcircuit2ssc (what MATLAB's subcircuit2ssc will do "
-    "with a subcircuit) and knowhow (offline circuit know-how; "
-    "op='list' names every op). It starts no simulator from a published op and "
-    "writes no files."
+    "LTspice) and ltspice-mcp (which checks and analyses circuits). This server "
+    "adds knowhow (a SPICE netlist laid out as an LTspice schematic or a "
+    "Schemdraw script, .asc back to a netlist, topology comparison; op='list' "
+    "names every op) and check_subcircuit2ssc (what MATLAB's subcircuit2ssc will "
+    "do with a subcircuit). It starts no simulator and writes no files."
 )
 
 
@@ -55,7 +56,7 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
 
     @server.tool(
         name="knowhow",
-        title="Circuit Know-How",
+        title="Circuit Conversion",
         description=knowhow_tool.DESCRIPTION,
         annotations=ToolAnnotations(
             read_only_hint=True,
@@ -68,7 +69,7 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
     async def knowhow(
         op: str = knowhow_tool.LIST_OP, args: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Run one know-how op; op='list' names every op with its arguments."""
+        """Run one conversion op; op='list' names every op with its arguments."""
         return await anyio.to_thread.run_sync(knowhow_tool.run_op, op, dict(args or {}), sandbox)
 
     read_only = ToolAnnotations(

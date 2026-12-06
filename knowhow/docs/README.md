@@ -2,9 +2,9 @@
 
 `ltspice_knowhow` is a circuit interoperability layer in
 ltspice-mcp-addon, served by the add-on server's `knowhow` tool. It converts
-`.asc`, `.cir`, and schemdraw Python, verifies that round-trips preserve
-electrical topology, parses public-safe simulation summaries, and exposes the
-same operations through Python, MATLAB, CLI, and MCP.
+`.asc`, `.cir`, and schemdraw Python, lays a netlist out as a readable
+schematic, verifies that round-trips preserve electrical topology, and exposes
+the same operations through Python, MATLAB, CLI, and MCP.
 
 It is self-contained: it imports no Radia package and none of the server
 modules, so it can be used as a plain library. There is one Python
@@ -20,20 +20,12 @@ engineers use:
 - SPICE `.cir` / `.net` netlists.
 - Runnable schemdraw Python scripts for publication figures and review.
 - Topology signatures that catch silent rewiring after conversion.
-- Public-safe LTspice `.measure` log summaries for scalar simulation evidence.
-- MCP tools that let an AI agent convert, inspect, lint, and reason about a
-  circuit without copying private RAW files.
+- MCP tools that let an AI agent convert, inspect and lint a circuit.
 
 It does **not** redistribute LTspice, LTspice's bundled examples, textbook
-circuits, third-party circuit corpora, private RAW files, or the validation host-private
-invention-learning pipeline.  Those materials may be used locally to improve
-the converter, but only the authored converter, small fixtures, and public-safe
-summary schemas belong in this repository.
-
-The canonical import is `ltspice_knowhow`. JSON evidence written before the move
-into this repository used `radia-spice-lab.*.v1` and `radia-spice-*/v1` schema
-identifiers; the same payloads are now `ltspice-knowhow.*.v1` and
-`ltspice-knowhow-*/v1`.
+circuits, or third-party circuit corpora. Those materials may be used locally
+to improve the converter, but only the authored converter and small fixtures
+belong in this repository.
 
 Core capabilities:
 
@@ -44,10 +36,8 @@ Core capabilities:
   does not pass as a clean conversion.
 - Preserve difficult SPICE forms such as controlled sources, behavioral
   expressions, switch models, and inline subcircuit parameters.
-- Summarize LTspice `.measure` logs into a public-safe JSON schema without
-  exposing RAW waveforms or private simulation directories.
-- Provide public circuit-knowledge helpers and MCP tools for agentic circuit
-  design workflows.
+- Lay a netlist out as an LTspice schematic or a Schemdraw drawing: parts
+  placed, wires routed, the same layout in both.
 
 For transient interval and Simulink handoff, the MATLAB layer restores saved
 node voltages and inductor currents. It follows nested `.subckt` definitions
@@ -78,8 +68,6 @@ Conversion graph:
 ```
    LTspice .asc  <---->  SPICE .cir  <---->  schemdraw Python script
 ```
-
-See [CONVERSION_GATES.md](../../src/ltspice_knowhow/guides/CONVERSION_GATES.md) for the public conversion-gate methodology.
 
 Works without LTspice (pure-Python), but **uses LTspice's own
 `-netlist` automatically when LTspice.exe is installed** — that is the
@@ -127,38 +115,6 @@ asc_text = ltspice.netlist_to_asc(netlist)
 # back to pure-Python otherwise. Force with use_ltspice=True / False.
 recovered_netlist = ltspice.asc_to_netlist(asc_text)
 deterministic = ltspice.asc_to_netlist(asc_text, use_ltspice=False)
-```
-
-Legacy imports remain available during the compatibility window:
-
-```python
-import ltspice_converter  # Prefer ltspice in new code.
-```
-
-## Circuit-knowledge helpers
-
-The package includes small public design helpers for simulation seeds.  These
-are engineering rules of thumb, not sign-off designs.
-
-```python
-import ltspice_knowhow as ltspice
-
-seed = ltspice.buck_seed(24, 5, 1, fsw_hz=100_000)
-print(seed.to_dict())
-print(seed.to_netlist())
-
-rules = ltspice.circuit_knowledge("buck converter")
-for rule in rules["rules"]:
-    print("-", rule)
-
-plan = ltspice.patentability_search_plan(
-    title="snubber-assisted boost converter",
-    features=["boost converter", "switch-node RC snubber", "soft start"],
-    effects=["reduced ringing", "lower overshoot"],
-    domains=["power electronics", "circuit"],
-)
-print(plan["query_sets"]["google_patents"])
-print(plan["jplatpat_keywords_ja"])
 ```
 
 ## Command-line tool
@@ -247,10 +203,9 @@ repository.
 
 ## MCP server
 
-The repository has one MCP server, `ltspice-mcp`. Its `knowhow` tool calls
-this package: `op="list"` names every op with its arguments, and any other op
-runs that function with `args`. Published ops start no simulator; simulation is
-the server's `run_experiments`.
+The add-on server's `knowhow` tool calls this package: `op="list"` names every
+op with its arguments, and any other op runs that function with `args`. The ops
+start no simulator and write no files.
 
 ## End-to-end workflow: AI-assisted circuit editing
 
@@ -307,9 +262,8 @@ looks like this:
    ```
 
 5. **Reopen in LTspice** to visually inspect and run the simulation.
-   The regenerated schematic looks like one a human would have drawn
-   — `.asc → .cir → .asc` count match is 100 % on real-world corpora
-   (see [CONVERSION_GATES.md](../../src/ltspice_knowhow/guides/CONVERSION_GATES.md)).
+   The regenerated schematic is laid out automatically: parts placed,
+   wires routed, values beside their parts.
 
 ### Same loop without MCP (just the CLI)
 
@@ -410,8 +364,8 @@ parser warning.
 `ltspice_knowhow` checks more than component counts. The public regression lane verifies
 node-rename-invariant topology, grounded-pin placement, subcircuit retention,
 controlled and behavioral sources, generated script execution, CLI error
-behavior, and measure-log schemas. See [CONVERSION_GATES.md](../../src/ltspice_knowhow/guides/CONVERSION_GATES.md) for the
-reproducible public methodology.
+behavior, and that a drawn Schemdraw picture shows the same circuit as its
+netlist.
 
 ### Third-party symbol libraries
 
@@ -453,7 +407,6 @@ redistribute the results.
 |-------|-------|-------------|
 | Converter source code | © 2026 Kengo Sugahara | **MIT** |
 | Test fixtures in `knowhow/tests/fixtures/` | © 2026 Kengo Sugahara | **MIT** |
-| API reference in `src/ltspice_knowhow/guides/pyltspice_api.md` | reformat of public PyLTSpice/spicelib API | fair-use technical citation |
 | LTspice itself | © Analog Devices, Inc. | not redistributed (install separately) |
 | LTspice bundled example circuits | © Analog Devices, Inc. | **excluded** |
 | Textbook circuits / problem sets used during development | © respective publishers | **excluded** |
@@ -468,5 +421,5 @@ Department of Electric and Electronic Engineering, Kindai University
 
 The files under `knowhow/` and `src/ltspice_knowhow/` are MIT — see
 [LICENSE-MIT](../LICENSE-MIT). The add-on as
-a whole, which builds on the GPL-3.0 `ltspice_mcp` package, is GPL-3.0-or-later;
+a whole is GPL-3.0-or-later;
 see the repository [LICENSE](../../LICENSE).

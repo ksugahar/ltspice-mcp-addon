@@ -1,10 +1,8 @@
-"""The ``knowhow`` tool: offline circuit know-how ops from ``ltspice_knowhow``.
+"""The ``knowhow`` tool: offline conversion ops from ``ltspice_knowhow``.
 
 One tool with an ``op`` argument: ``op="list"`` names every op with its
 signature and summary, and any other op calls that function with ``args``.
-Published ops work on the text they are given and start no simulator. A
-checkout with a private ``internal/`` folder adds its ops, marked
-``source: "internal"``; those may run LTspice.
+Every op works on the text it is given and starts no simulator.
 
 The tool holds every op to its own rules on arguments: a path is resolved
 through the add-on's sandbox, and an argument that would write a file or
@@ -22,7 +20,7 @@ from ltspice_mcp_addon.paths import Sandbox
 LIST_OP = "list"
 
 #: Arguments naming one file or folder the op reads.
-PATH_ARGS = frozenset({"raw_file", "raw_dir", "cir_file", "image_path", "root"})
+PATH_ARGS: frozenset[str] = frozenset()
 #: Arguments naming a list of folders the op reads.
 PATH_LIST_ARGS = frozenset({"asy_search_dirs"})
 #: Arguments the tool does not serve, with the reason a refusal gives. Each op
@@ -39,15 +37,12 @@ WITHHELD_OPS = {
 }
 
 DESCRIPTION = (
-    "Offline circuit know-how, called by op with keyword args: ASC/CIR/Schemdraw "
-    "conversion, lint and info, node-name-invariant topology comparison, .measure "
-    "log summaries, operation reading of a netlist (blocks, probe coverage, "
-    "waveform-shape checks, review and EDA handoff packets), solver-neutral "
-    "review gates and drills, design seeds and forge drills, prior-art search "
-    "plans, Lcapy symbolic analysis, and SPICE simulator theory with MNA demos. "
-    "op='list' (the default) names every op with its signature. Published ops "
-    "start no simulator and write no files. Path args obey the add-on's allowed "
-    "folders."
+    "Offline circuit conversion, called by op with keyword args: a SPICE netlist "
+    "laid out as an LTspice .asc schematic or a Schemdraw script (parts placed, "
+    "wires routed), .asc back to a netlist, lint and info of .asc/.cir/Schemdraw "
+    "text, and node-name-invariant topology comparison. op='list' (the default) "
+    "names every op with its signature. Ops start no simulator and write no "
+    "files. Path args obey the add-on's allowed folders."
 )
 
 
@@ -55,7 +50,7 @@ class KnowhowOpError(ValueError):
     """The op or its arguments cannot be served."""
 
 
-def _ops() -> dict[str, tuple[str, Any]]:
+def _ops() -> dict[str, Any]:
     from ltspice_knowhow.ops import all_ops
 
     return {name: entry for name, entry in all_ops().items() if name not in WITHHELD_OPS}
@@ -78,27 +73,17 @@ def _served_signature(fn: Any) -> inspect.Signature:
 
 
 def _listing() -> dict[str, Any]:
-    from ltspice_knowhow.internal import internal_ops
-
     rows = []
-    for name, (source, fn) in _ops().items():
+    for name, fn in _ops().items():
         doc = inspect.getdoc(fn) or ""
         rows.append(
             {
                 "op": name,
-                "source": source,
                 "signature": str(_served_signature(fn)),
                 "summary": doc.splitlines()[0] if doc else "",
             }
         )
-    private = internal_ops()
-    internal: dict[str, Any] = {
-        "configured": private.folder is not None,
-        "ops": sum(1 for row in rows if row["source"] == "internal"),
-    }
-    if private.error:
-        internal["error"] = private.error
-    return {"op": LIST_OP, "ops": rows, "internal": internal}
+    return {"op": LIST_OP, "ops": rows}
 
 
 def as_json_value(value: Any) -> Any:
@@ -144,14 +129,13 @@ def run_op(op: str, args: dict[str, Any], sandbox: Sandbox | None = None) -> dic
         return _listing()
     if name in WITHHELD_OPS:
         raise KnowhowOpError(f"op {name!r} is not served: {WITHHELD_OPS[name]}.")
-    entry = _ops().get(name)
-    if entry is None:
+    fn = _ops().get(name)
+    if fn is None:
         raise KnowhowOpError(f"knowhow has no op {op!r}; op='list' names every op.")
-    source, fn = entry
     checked = _checked_args(name, args, sandbox)
     served = _served_signature(fn)
     try:
         served.bind(**checked)
     except TypeError as exc:
         raise KnowhowOpError(f"op {name!r} takes {served}: {exc}") from exc
-    return {"op": name, "source": source, "result": as_json_value(fn(**checked))}
+    return {"op": name, "result": as_json_value(fn(**checked))}

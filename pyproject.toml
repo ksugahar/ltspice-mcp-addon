@@ -1,12 +1,12 @@
 [project]
 name = "ltspice-mcp-addon"
 version = "0.1.0"
-description = "An add-on MCP server for LTspice, beside its own MCP bridge and ltspice-mcp: format conversion, a subcircuit2ssc pre-check and offline circuit know-how; a MATLAB client with Simulink coupling."
+description = "An add-on MCP server for LTspice, beside its own MCP bridge and ltspice-mcp: a SPICE netlist laid out as an LTspice schematic or Schemdraw drawing, a subcircuit2ssc pre-check, and a MATLAB client with Simulink coupling."
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "src/ltspice_knowhow/LICENSE-MIT"]
 requires-python = ">=3.11"
-keywords = ["mcp", "ltspice", "spice", "circuit-simulation", "simulink", "add-on"]
+keywords = ["mcp", "ltspice", "spice", "netlist", "schematic", "schemdraw", "simulink", "add-on"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python :: 3 :: Only",
@@ -14,13 +14,11 @@ classifiers = [
 ]
 dependencies = [
     "mcp>=2.3,<3.0",
-    "numpy>=2.0",
 ]
 
 [project.optional-dependencies]
-# Schemdraw conversion and Lcapy symbolic analysis in the knowhow tool.
+# Running a generated Schemdraw script, and Schemdraw to netlist.
 schemdraw = ["schemdraw>=0.18"]
-symbolic = ["lcapy>=1.0"]
 test = ["pytest>=8", "schemdraw>=0.18"]
 
 [project.urls]

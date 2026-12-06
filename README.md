@@ -19,7 +19,7 @@ Three servers share the work:
 |---|---|
 | LTspice's own MCP bridge (`ltspice-mcp-bridge`, shipped with LTspice 26.1) | Runs LTspice: simulations, windows and documents, logs and waveforms |
 | [ltspice-mcp](https://github.com/cognitohazard/ltspice-mcp) | Understands circuits: lint before a run, log diagnostics, sweeps and jobs, measurements and analysis |
-| this add-on | What neither does: format conversion, the Simulink coupling, a `subcircuit2ssc` pre-check, offline know-how |
+| this add-on | What neither does: a netlist laid out as a schematic, the Simulink coupling, a `subcircuit2ssc` pre-check |
 
 The add-on runs beside the other two and replaces neither. It is not
 affiliated with Analog Devices or with ltspice-mcp's author, and it does not
@@ -28,7 +28,7 @@ import ltspice-mcp.
 | Tool | What it adds |
 |---|---|
 | `check_subcircuit2ssc` | Before converting an LTspice subcircuit to Simscape with MATLAB's `subcircuit2ssc` (Simscape Electrical): whether the converter stops (`buf()`, `inv()`, `idt()`, `SINE`, a `VDMOS` model, a port named `0`, ...), converts something `ssc_build` then refuses (`laplace=`), or leaves parts out (`Rser`, `AC`, ideal-diode parameters, `T` / `A` / `O` / `U` devices, `;` comments). Recorded on MATLAB R2026a for 68 decks (`tests/fixtures/ssc26`). |
-| `knowhow` | Offline circuit know-how: ASC / CIR / Schemdraw conversion, node-name-invariant topology comparison, `.measure` log summaries, operation reading of a netlist, solver-neutral review gates, design seeds, SPICE simulator theory. `op="list"` names every op. |
+| `knowhow` | Offline conversion: a netlist laid out as an LTspice `.asc` or a Schemdraw script, `.asc` back to a netlist, lint and info of a circuit, node-name-invariant topology comparison. `op="list"` names every op. |
 
 ## Conversion between netlist, schematic and Schemdraw
 
@@ -89,9 +89,7 @@ Checks before and after a run (a `.step` that makes one step, a `.meas`
 crossing given a range, `db()` of a complex AC value, a run that wrote
 results although its log has an `ERROR:` line, `.meas` that failed in every
 run) are circuit understanding: they belong to ltspice-mcp's lint and job
-receipt, are developed for it in
-[ksugahar/ltspice-mcp](https://github.com/ksugahar/ltspice-mcp), and are not
-offered here.
+receipt, and are not offered here.
 
 ## Develop
 
@@ -102,7 +100,7 @@ python -m pytest
 
 `tests/` holds the add-on's own tests; `check_subcircuit2ssc` is tested on
 decks recorded on MATLAB R2026a (`tests/fixtures/ssc26`).
-`knowhow/tests` is the know-how package's suite.
+`knowhow/tests` is the conversion package's suite.
 
 ## Scope
 
@@ -113,6 +111,6 @@ decks recorded on MATLAB R2026a (`tests/fixtures/ssc26`).
 
 ## Licence
 
-GPL-3.0-or-later. The know-how package
+GPL-3.0-or-later. The conversion package
 `src/ltspice_knowhow/` is also available under the MIT licence in
 `src/ltspice_knowhow/LICENSE-MIT`.
