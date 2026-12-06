@@ -169,9 +169,11 @@ class CirToSchemdraw:
         self.signal_nodes: Set[str] = set()
         self.node_order: List[str] = []  # 信号フロー順
         self.node_to_comps: Dict[str, List[Component]] = defaultdict(list)
+        self._text = ''
 
     def convert_string(self, netlist: str, name: str = 'circuit') -> str:
         """ネットリスト文字列 → schemdrawスクリプト"""
+        self._text = netlist
         self.parser.parse_string(netlist)
         return self._generate(name)
 
@@ -192,6 +194,7 @@ class CirToSchemdraw:
                 with open(filepath, 'r', encoding=enc) as f:
                     lines = f.readlines()
                 self.parser.parse_lines(lines)
+                self._text = ''.join(lines)
                 return
             except (UnicodeDecodeError, UnicodeError):
                 continue
@@ -199,6 +202,7 @@ class CirToSchemdraw:
         with open(filepath, 'r', encoding='utf-8', errors='replace') as f:
             lines = f.readlines()
         self.parser.parse_lines(lines)
+        self._text = ''.join(lines)
 
     def _generate(self, name: str) -> str:
         self.lines = []
@@ -226,10 +230,30 @@ class CirToSchemdraw:
 
         # コード生成
         self._emit_header(name)
-        self._emit_circuit(sources, series, shunts, three_terms, others, parallel_groups)
+        drawn = self._laid_out()
+        if drawn is not None:
+            self.lines.extend(drawn)
+        else:
+            self._emit_circuit(sources, series, shunts, three_terms, others, parallel_groups)
         self._emit_footer(name)
 
         return '\n'.join(self.lines)
+
+    def _laid_out(self) -> Optional[List[str]]:
+        """The circuit placed and wired as netlist_to_asc draws it, or None
+        when that layout cannot draw it (the plain layout is used then)."""
+        from .netlist_to_asc import NetlistToAsc
+        from .sheet_to_schemdraw import body
+        if not self._text:
+            return None
+        # Own subcircuits are drawn as blocks, as netlist_to_sheet does.
+        converter = NetlistToAsc(own_symbols={})
+        try:
+            converter.convert_string(self._text)
+        except Exception:  # the plain layout still draws what it can
+            return None
+        sheet = getattr(converter.generator, 'last_sheet', None)
+        return body(*sheet) if sheet is not None else None
 
     def _order_nodes(self) -> List[str]:
         """BFSでノードを信号フロー順に並べる"""

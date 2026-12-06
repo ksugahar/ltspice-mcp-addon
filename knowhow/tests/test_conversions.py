@@ -11,6 +11,7 @@ Tests:
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import pytest
 
@@ -192,14 +193,20 @@ C1 out 0 100n
 .ac dec 100 1k 100k
     .end"""
     script = cir_string_to_schemdraw(cir, "parallel_lc")
-    assert script.count("Line().right().length(d.unit*0.85)") >= 2
+    spots = {}
+    for line in script.splitlines():
+        found = re.search(r"\.endpoints\((\([^)]*\)), (\([^)]*\))\)\.label\('(\w+)'", line)
+        if found:
+            spots[found.group(3)] = frozenset(found.group(1, 2))
+    assert {"I1", "L1", "C1"} <= set(spots), spots
+    assert len({spots[name] for name in ("I1", "L1", "C1")}) == 3, spots
     recovered = schemdraw_script_to_cir(script, "parallel_lc")
     same, info = topology_equivalent(cir, recovered)
     assert same, info
 
 
 def test_generated_schemdraw_labels_use_compact_single_line(tmp_path, monkeypatch):
-    """Generated labels should avoid cramped name/value two-line text."""
+    """Name and value are each one line, not a cramped two-line label."""
     monkeypatch.chdir(tmp_path)
     cir = """* compact labels
 V1 in 0 AC 1
@@ -207,8 +214,8 @@ R1 in out 1k
 C1 out 0 1u
 .end"""
     script = cir_string_to_schemdraw(cir, "compact_labels")
-    assert "label('R1 1k')" in script
-    assert "label('C1 1u'" in script
+    assert "label('R1'," in script and "label('1k'," in script
+    assert "label('C1'," in script and "label('1u'," in script
     assert "R1\\n1k" not in script
     recovered = schemdraw_script_to_cir(script, "compact_labels")
     same, info = topology_equivalent(cir, recovered)

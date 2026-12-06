@@ -1792,6 +1792,7 @@ class AscGenerator:
     def _readable_sheet(self, placed: List[PlacedComponent],
                         parser: NetlistParser) -> Optional[str]:
         """The sheet with its parts wired, or None when it cannot be drawn so."""
+        self.last_sheet = None
         drawn = [pc for pc in placed if not self._is_raw_directive_component(pc.component)]
         devices, gates = [], set()
         for d in parser.directives:
@@ -1815,6 +1816,11 @@ class AscGenerator:
         sheet = sheet_layout.draw_sheet(parts)
         if sheet is None:
             return None
+        # What was drawn, for netlist_to_schemdraw: each part's symbol kind.
+        kinds = [self._symbol_name(pc.component).replace('\\', '/').split('/')[-1].lower()
+                 for pc in drawn]
+        kinds += [symbol.lower() for symbol, _part, _lines in devices]
+        self.last_sheet = (kinds, parts, sheet)
 
         lines = [f'WIRE {a} {b} {c} {d}' for a, b, c, d in sheet.wires]
         lines += [f'FLAG {x} {y} {name}' for x, y, name in sheet.flags]
