@@ -4,10 +4,14 @@ An add-on MCP server for LTspice. Give it a SPICE netlist and it lays the
 circuit out as a readable LTspice schematic (`.asc`) or Schemdraw drawing:
 parts placed, wires routed, no hand placement.
 
-![A common-emitter amplifier drawn from its netlist](docs/images/amplifier.png)
+<p>
+<img src="docs/images/amplifier.png" alt="A common-emitter amplifier drawn from its netlist" width="68%">
+<img src="docs/images/bridge.png" alt="A diode bridge rectifier drawn from its netlist" width="28%">
+</p>
 
-*Drawn by `netlist_to_schemdraw` from a netlist of 11 parts (a common-emitter
-amplifier); the same layout is written to `.asc` by `netlist_to_asc`.*
+*Drawn by `netlist_to_schemdraw` from netlists alone: a common-emitter
+amplifier (11 parts) and a diode bridge rectifier (6 parts). The same layout
+is written to `.asc` by `netlist_to_asc`.*
 
 Three servers share the work:
 
