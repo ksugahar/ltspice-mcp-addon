@@ -156,14 +156,19 @@ def test_the_signal_runs_from_left_to_right(name: str, order: list[str]) -> None
     assert [xs[n] for n in order] == sorted(xs[n] for n in order)
 
 
-def test_a_long_value_is_written_below_its_part() -> None:
+def test_a_long_value_is_written_on_its_parts_left() -> None:
     source = sl.Part(sl._VOLT, ("in", "0"), "V1", "PULSE(0 1 0 1n 1n 4.999u 10u)", True)
     texts = {n: (text, x, y) for n, text, x, y in sl._texts(source, "R0")}
     body = sl._turned_box(sl._VOLT.box, "R0")
-    _text, x, y = texts[3]
-    assert y - sl.TEXT_HEIGHT // 2 > body[3] and x == body[0]
+    text, x, y = texts[3]
+    assert x + sl.text_width(text) < body[0] and body[1] < y < body[3]
+    assert texts[0][1] > body[2]  # the name on the right
+    # Set by its right end in the sheet, so that it ends at the part.
+    assert sl.value_on_left(source, "R0")
+    assert any(w.startswith("WINDOW 3 ") and w.endswith(" Right 2") for w in sl._windows(source, "R0"))
     short = sl.Part(sl._VOLT, ("in", "0"), "V1", "1", True)
-    assert {n: y for n, _t, _x, y in sl._texts(short, "R0")}[3] < body[3]
+    assert not sl.value_on_left(short, "R0")
+    assert {n: x for n, _t, x, _y in sl._texts(short, "R0")}[3] > body[2]
 
 
 @pytest.mark.parametrize("name", CIRCUITS)

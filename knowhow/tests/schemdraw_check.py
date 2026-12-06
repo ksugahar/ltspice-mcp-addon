@@ -1,6 +1,6 @@
 """Read a schemdraw script's circuit from what it draws, not from what it hides.
 
-``netlist_to_schemdraw`` also writes the netlist into the drawing as white
+``netlist_to_schemdraw`` also writes the netlist into the drawing as hidden
 text, so that ``schemdraw_to_netlist`` gets it back exactly. That says
 nothing about the picture. This reader runs the script and joins only the
 visible geometry: each part's terminals, wire ends, wires passing through a

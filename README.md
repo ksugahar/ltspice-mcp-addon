@@ -5,8 +5,8 @@ circuit out as a readable LTspice schematic (`.asc`) or Schemdraw drawing:
 parts placed, wires routed, no hand placement.
 
 <p>
-<img src="docs/images/amplifier.png" alt="A common-emitter amplifier drawn from its netlist" width="68%">
-<img src="docs/images/bridge.png" alt="A diode bridge rectifier drawn from its netlist" width="28%">
+<img src="docs/images/amplifier.png" alt="A common-emitter amplifier drawn from its netlist" width="65%">
+<img src="docs/images/bridge.png" alt="A diode bridge rectifier drawn from its netlist" width="31%">
 </p>
 
 *Drawn by `netlist_to_schemdraw` from netlists alone: a common-emitter

@@ -43,6 +43,8 @@ SWAP_PARTS = 10
 # parts on the crossing nets, wiring at most REPAIR_WIRINGS times.
 REPAIR_PARTS = 14
 REPAIR_WIRINGS = 40
+# The least room a tightened layout keeps between rows and columns.
+MIN_GAP = 16
 _ASCENT = 18
 
 _TURN = {
@@ -55,6 +57,7 @@ _TURN = {
 _BACK = {'R0': 'R0', 'R90': 'R270', 'R180': 'R180', 'R270': 'R90', 'M0': 'M0'}
 # The justification that makes upright text start, or end, at its point.
 _STARTS = {'R0': 'Left', 'R90': 'VLeft', 'R180': 'Right', 'R270': 'VRight', 'M0': 'Right'}
+_MIRROR_TURN = {'R0': 'M0', 'M0': 'R0', 'R90': 'R270', 'R270': 'R90', 'R180': 'R0'}
 
 _TWO = ('R0', 'R90', 'R180', 'R270')
 _SIDED = ('R0', 'M0')
@@ -208,10 +211,11 @@ def _texts(part: Part, turn: str) -> List[Tuple[int, str, int, int]]:
                             max(taken) + 28 if taken else middle - text_width(text) // 2, y))
         return out
     centre = (box[1] + box[3]) // 2
-    if text_width(part.value) > LONG_VALUE:
-        # A long value goes below what the part draws, so that it widens
-        # no column beside the part.
-        out.append((3, part.value, box[0], _below(part, turn, box) + TEXT_HEIGHT // 2 + 8))
+    if value_on_left(part, turn):
+        # A long value goes on the part's left, the name on its right: a
+        # source stands on the left of the sheet, where there is room, and
+        # the column to its right stays close.
+        out.append((3, part.value, box[0] - 10 - text_width(part.value), centre))
         rows = rows[:1]
         centre += 14
     for (number, text), y in zip(rows, (centre - 14, centre + 14)):
@@ -238,12 +242,25 @@ def _text_box(x: int, y: int, text: str) -> Box:
     return x, y - TEXT_HEIGHT // 2, x + text_width(text), y + TEXT_HEIGHT // 2
 
 
+def value_on_left(part: Part, turn: str) -> bool:
+    """Whether the part's value is written on its left, ending at its body:
+    a long value of an upright part with no pins on its left or right."""
+    flat = all(_facing(part, i, turn)[1] == 0 for i in range(len(part.nodes)))
+    return (not flat and len(part.nodes) != 5 and 'R' not in part.shape.faces
+            and text_width(part.value) > LONG_VALUE)
+
+
 def _windows(part: Part, turn: str) -> List[str]:
     out = []
-    for number, _text, x, y in _texts(part, turn):
+    for number, text, x, y in _texts(part, turn):
+        start = _STARTS[turn]
+        if number == 3 and value_on_left(part, turn):
+            # Set by its right end, so that it ends at the part whatever
+            # the font makes of its width.
+            x, start = x + text_width(text), _STARTS[_MIRROR_TURN[turn]]
         # Left text is set a line's middle on its point.
         lx, ly = _turned((x, y), _BACK[turn])
-        out.append(f'WINDOW {number} {lx} {ly} {_STARTS[turn]} 2')
+        out.append(f'WINDOW {number} {lx} {ly} {start} 2')
     return out
 
 
@@ -1204,7 +1221,27 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
                     consider(_finish(parts, copy.deepcopy(draft)), draft)
     if best is not None and best.crossings and layout is not None and len(parts) <= REPAIR_PARTS:
         _mend(parts, layout, consider, lambda: best)
+    if best is not None and layout is not None:
+        _tighten(parts, layout, consider, lambda: best)
     return best
+
+
+def _tighten(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[str], int],
+             consider: Callable[..., bool], best: Callable[[], Drawing]) -> None:
+    """Draw the chosen layout again with less room between its rows and
+    columns, while that shortens the wires and crosses and labels no more.
+
+    The search spreads parts for the router's sake; once a layout is
+    chosen, the room it did not use only lengthens the wires."""
+    cells, turns, gap = list(layout[0]), list(layout[1]), layout[2]
+    for tighter in range(gap - GRID, MIN_GAP - 1, -GRID):
+        draft = _wired(parts, cells, turns, tighter)
+        if draft is None:
+            return
+        drawing = _finish(parts, copy.deepcopy(draft))
+        if (drawing is None or drawing.crossings > best().crossings
+                or drawing.labelled > best().labelled or not consider(drawing, draft)):
+            return
 
 
 _MIRROR = {'R0': 'M0', 'R90': 'M90', 'R180': 'M180', 'R270': 'M270'}

@@ -60,6 +60,22 @@ def test_a_waveform_source_shows_its_plus_pin() -> None:
     assert sine and all(".label('+'," in line for line in sine)
 
 
+@pytest.mark.parametrize("name", ["amplifier", "bridge"])
+def test_the_hidden_netlist_widens_no_picture(name: str) -> None:
+    pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+
+    script = netlist_to_schemdraw(_netlist(name), name).split("    _saved")[0]
+    space: dict = {}
+    exec(script, space)
+    boxes = [(e.get_bbox(transform=True), isinstance(e, elm.Annotate)) for e in space["d"].elements]
+    shown = [b for b, hidden in boxes if not hidden]
+    for box, hidden in boxes:
+        if hidden:
+            assert min(b.xmin for b in shown) <= box.xmin and box.xmax <= max(b.xmax for b in shown)
+            assert min(b.ymin for b in shown) <= box.ymin and box.ymax <= max(b.ymax for b in shown)
+
+
 def test_writing_the_script_needs_no_schemdraw() -> None:
     code = (
         "import sys; sys.modules['schemdraw'] = None\n"

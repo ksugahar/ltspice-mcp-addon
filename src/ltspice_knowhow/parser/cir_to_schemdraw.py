@@ -5,7 +5,7 @@
 The circuit is placed and wired by the same auto-layout as netlist_to_asc,
 so the picture shows the circuit the netlist describes (see
 sheet_to_schemdraw). The netlist's own lines, directives and node names
-are also kept in the drawing as white text, so that schemdraw_to_netlist
+are also kept in the drawing as hidden text, so that schemdraw_to_netlist
 gets them back exactly.
 """
 
@@ -101,6 +101,10 @@ class CirToSchemdraw:
         if sheet is None:
             raise ValueError('the auto-layout cannot draw this netlist '
                              '(too many parts, or a symbol it does not know)')
+        from .sheet_to_schemdraw import _point
+        first = sheet[2].parts[0]
+        # The hidden texts stand on a part, so they widen no picture.
+        self._hidden_at = _point(first.x, first.y)
         return body(*sheet)
 
     def _named_nodes(self) -> List[str]:
@@ -134,19 +138,21 @@ class CirToSchemdraw:
     def _emit_footer(self, name: str):
         safe_name = _sanitize_label(name)
 
+        # Kept in the script as text too small and clear to see, for
+        # schemdraw_to_netlist.
         # Preserve source component lines for lossless reverse conversion
         # when this script was generated from a SPICE netlist.  The visible
         # drawing remains best-effort, but schemdraw->cir can recover exact
         # multi-pin / behavioral / vendor component lines from this metadata.
         for comp in self.parser.components:
             safe_line = _sanitize_label(comp.raw_line)
-            self.lines.append(f"    d.add(elm.Annotate().at((0, -4)).label('SPICELINE:{safe_line}').color('white'))")
+            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('SPICELINE:{safe_line}', fontsize=0.1).color('#ffffff00'))")
 
         # ディレクティブを不可視Labelとして埋め込む（schemdraw→.cir で復元可能）
         # 同時にコメントとしても残す（可読性のため）
         for directive in self.parser.directives:
             safe_dir = _sanitize_label(directive.text)
-            self.lines.append(f"    d.add(elm.Annotate().at((0, -2)).label('{safe_dir}').color('white'))")
+            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('{safe_dir}', fontsize=0.1).color('#ffffff00'))")
             self.lines.append(f"    # SPICE: {safe_dir}")
 
         # ノード名マッピングを埋め込む（schemdraw→.cir でラベル復元用）
@@ -154,7 +160,7 @@ class CirToSchemdraw:
             if node.isdigit() or re.match(r'^[Nn]\d+$', node):
                 continue
             safe_node = _sanitize_label(node)
-            self.lines.append(f"    d.add(elm.Annotate().at((0, -3)).label('NODE:{safe_node}').color('white'))")
+            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('NODE:{safe_node}', fontsize=0.1).color('#ffffff00'))")
 
         # If the circuit ended up with no drawn elements (.asc had only
         # directives / TEXT blocks, no SYMBOLs), schemdraw cannot compute

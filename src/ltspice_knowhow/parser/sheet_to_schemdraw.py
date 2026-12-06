@@ -52,13 +52,17 @@ def _labels(part: sl.Part, at: sl.Placed, loc: str, origin: Tuple[float, float],
     first: readers take a part's name from its first label."""
     out = []
     c, s = math.cos(math.radians(theta)), math.sin(math.radians(theta))
-    for _number, text, x, y in sorted(sl._texts(part, at.turn)):
+    for number, text, x, y in sorted(sl._texts(part, at.turn)):
+        right = number == 3 and sl.value_on_left(part, at.turn)
+        if right:
+            # Set by its right end: it ends at the part in any font.
+            x += sl.text_width(text)
         tx, ty = _point(at.x + x, at.y + y)
         dx, dy = tx - origin[0], ty - origin[1]
         dx, dy = c * dx + s * dy, -s * dx + c * dy
-        halign = 'left'
+        halign = 'right' if right else 'left'
         if mirrored:
-            dx, halign = -dx, 'right'
+            dx, halign = -dx, 'left' if right else 'right'
         out.append(f'.label({_text(text)}, loc={loc!r}, ofst=({round(dx, 4)}, {round(dy, 4)}),'
                    f" halign={halign!r}, valign='center')")
     return ''.join(out)
