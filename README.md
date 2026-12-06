@@ -1,6 +1,15 @@
 # ltspice-mcp-addon
 
-An add-on MCP server for LTspice. Three servers share the work:
+An add-on MCP server for LTspice. Give it a SPICE netlist and it lays the
+circuit out as a readable LTspice schematic (`.asc`) or Schemdraw drawing:
+parts placed, wires routed, no hand placement.
+
+![A common-emitter amplifier drawn from its netlist](docs/images/amplifier.png)
+
+*Drawn by `netlist_to_schemdraw` from a netlist of 11 parts (a common-emitter
+amplifier); the same layout is written to `.asc` by `netlist_to_asc`.*
+
+Three servers share the work:
 
 | Server | Its part |
 |---|---|
