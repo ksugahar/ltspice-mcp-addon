@@ -5,8 +5,14 @@ from __future__ import annotations
 def netlist_to_schemdraw(netlist: str, name: str = "circuit") -> str:
     """Convert a SPICE netlist to a runnable schemdraw Python script.
 
-    Generates a Python script that draws the circuit using schemdraw.
-    Supports R, C, L, V, I, D, BJT (NPN/PNP), MOSFET, JFET, opamp.
+    Generates a Python script that draws the circuit using schemdraw, with
+    the parts placed and wired as :func:`netlist_to_asc` draws them. Stock
+    parts (R, C, L, D, V, I, B sources, BJT, MOSFET) become schemdraw parts;
+    other symbols become boxes with numbered pins.
+
+    Raises:
+        ValueError: when the auto-layout cannot draw the netlist (too many
+            parts, or a symbol it does not know).
 
     Args:
         netlist: SPICE netlist text (with .end). E.g.
