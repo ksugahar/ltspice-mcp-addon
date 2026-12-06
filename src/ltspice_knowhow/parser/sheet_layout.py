@@ -21,7 +21,7 @@ import random
 from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 Point = Tuple[int, int]
 Box = Tuple[int, int, int, int]
@@ -39,6 +39,10 @@ BANDED_PARTS = 20
 CROSSING_STEPS = 40
 # Sheets up to this many parts try swapping parts of a row after routing.
 SWAP_PARTS = 10
+# Sheets up to this many parts that still cross are mended by moving the
+# parts on the crossing nets, wiring at most REPAIR_WIRINGS times.
+REPAIR_PARTS = 14
+REPAIR_WIRINGS = 40
 _ASCENT = 18
 
 _TURN = {
@@ -1186,4 +1190,79 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
                 draft = _wired(parts, tried, turns, gap)
                 if draft is not None:
                     consider(_finish(parts, copy.deepcopy(draft)), draft)
+    if best is not None and best.crossings and layout is not None and len(parts) <= REPAIR_PARTS:
+        _mend(parts, layout, consider, lambda: best)
     return best
+
+
+_MIRROR = {'R0': 'M0', 'R90': 'M90', 'R180': 'M180', 'R270': 'M270'}
+_MIRROR.update({v: k for k, v in _MIRROR.items()})
+
+
+def _mend(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[str], int],
+          consider: Callable[..., bool], best: Callable[[], Drawing]) -> None:
+    """Move the parts on crossing nets until the crossings stop going down.
+
+    A placement sees each net's spread and the way its pins face, not where
+    two nets will cross; routing does. So the parts on the nets that cross
+    are moved one at a time and the sheet wired again: a multi-pin part is
+    mirrored, a part goes to a free cell of its band, or two parts of a band
+    trade cells. A move is kept when the drawing scores better and crosses
+    no more. A steady supply never moves left of a waveform source."""
+    bands = _bands(parts)
+    band_cells = _Placer(parts, 0).band_cells
+    steady = [i for i, p in enumerate(parts) if p.source and not _SIGNAL.search(p.value)]
+    wave = [i for i, p in enumerate(parts) if p.source and _SIGNAL.search(p.value)]
+
+    sources = steady + wave
+    rest = [i for i, p in enumerate(parts) if not p.source]
+
+    def behind(cells: Sequence[Tuple[int, int]]) -> int:
+        # Steady supplies left of a waveform source, and sources with a
+        # part in or left of their column.
+        first = min((cells[i][0] for i in rest), default=0)
+        return (sum(1 for s in steady for w in wave if cells[s][0] < cells[w][0])
+                + sum(1 for s in sources if cells[s][0] >= first))
+
+    cells, turns, gap = list(layout[0]), list(layout[1]), layout[2]
+    draft = _wired(parts, cells, turns, gap)
+    wirings = 1
+    while draft is not None and wirings < REPAIR_WIRINGS and best().crossings:
+        crossing = {net for nets in draft.router.used.values() if len(nets) > 1 for net in nets}
+        on = [i for i, p in enumerate(parts) if crossing & set(p.nodes)]
+        tries: List[Tuple[List[Tuple[int, int]], List[str]]] = []
+        for i in on:
+            mirror = _MIRROR.get(turns[i])
+            if len(parts[i].nodes) >= 3 and mirror in parts[i].shape.turns:
+                tries.append((cells, turns[:i] + [mirror] + turns[i + 1:]))
+        taken = set(cells)
+        for i in on:
+            for cell in band_cells[bands[i]]:
+                if cell not in taken:
+                    moved = list(cells)
+                    moved[i] = cell
+                    tries.append((moved, turns))
+        for i in on:
+            for j in range(len(parts)):
+                if j != i and bands[j] == bands[i] and (j not in on or j > i):
+                    swapped = list(cells)
+                    swapped[i], swapped[j] = swapped[j], swapped[i]
+                    tries.append((swapped, turns))
+        before = behind(cells)
+        better = None
+        for tried_cells, tried_turns in tries:
+            if wirings >= REPAIR_WIRINGS:
+                break
+            if behind(tried_cells) > before:
+                continue
+            wirings += 1
+            tried = _wired(parts, tried_cells, tried_turns, gap)
+            if tried is None:
+                continue
+            drawing = _finish(parts, copy.deepcopy(tried))
+            if drawing is not None and drawing.crossings <= best().crossings and consider(drawing, tried):
+                better = (tried_cells, tried_turns, tried)
+                break
+        if better is None:
+            return
+        cells, turns, draft = list(better[0]), list(better[1]), better[2]

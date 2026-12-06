@@ -252,14 +252,43 @@ def test_a_t_filter_keeps_its_two_inductors_in_one_level_line() -> None:
     assert s["L1"][1] == s["L2"][1]
 
 
-def test_the_bridge_is_drawn_short_without_crossings() -> None:
-    asc = netlist_to_asc(_netlist("bridge"))
-    wires = [tuple(map(int, line.split()[1:5])) for line in asc.splitlines() if line.startswith("WIRE ")]
+def _wires(asc: str) -> list:
+    return [tuple(map(int, line.split()[1:5])) for line in asc.splitlines() if line.startswith("WIRE ")]
+
+
+def _crossings(asc: str) -> int:
+    wires = _wires(asc)
     level = [w for w in wires if w[1] == w[3]]
     upright = [w for w in wires if w[0] == w[2]]
-    crossings = sum(1 for h in level for v in upright
-                    if min(h[0], h[2]) < v[0] < max(h[0], h[2])
-                    and min(v[1], v[3]) < h[1] < max(v[1], v[3]))
-    assert crossings == 0
+    return sum(1 for h in level for v in upright
+               if min(h[0], h[2]) < v[0] < max(h[0], h[2])
+               and min(v[1], v[3]) < h[1] < max(v[1], v[3]))
+
+
+def test_the_bridge_is_drawn_short_without_crossings() -> None:
+    asc = netlist_to_asc(_netlist("bridge"))
+    wires = _wires(asc)
+    assert _crossings(asc) == 0
     # 15 % shorter than the 1616 drawn before the bands were reworked.
     assert sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in wires) <= 1373
+
+
+def test_a_crossing_is_mended_by_moving_a_part() -> None:
+    # The gate drive used to stand right of the switch, its wire across sw.
+    netlist = "".join(line + "\n" for line in (
+        "* buck",
+        "VIN vin 0 DC 24",
+        "BSS gate 0 V=if((time/10u-floor(time/10u))<0.23,10,0)",
+        "SMAIN vin sw gate 0 SW_MAIN",
+        "L1 sw lx 109.4u",
+        "RL1 lx out 40m",
+        "RCOUT out cout 125m",
+        "COUT cout 0 10u",
+        "RLOAD out 0 2.5",
+        "D1 0 sw DFREE",
+        ".model SW_MAIN SW(Ron=10m Roff=1Meg Vt=5)",
+        ".model DFREE D",
+        ".tran 1m",
+        ".end",
+    ))
+    assert _crossings(netlist_to_asc(netlist)) == 0
