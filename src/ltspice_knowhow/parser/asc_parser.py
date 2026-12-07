@@ -510,25 +510,6 @@ SYMBOL_TO_SPICE = {
     'lt1001': 'U', 'lt1001a': 'U', 'lt1028': 'U', 'lt1028a': 'U',
 }
 
-# 2端子素子シンボルタイプ（ラウンドトリップ対応可能なもの）
-TWO_TERMINAL_SYMBOLS = {
-    'res', 'cap', 'ind', 'ind2', 'polcap',
-    'voltage', 'current', 'battery',
-    'diode', 'schottky', 'zener', 'led', 'varactor', 'tvs',
-    'sw', 'xtal', 'tline',
-    'e', 'e2', 'g', 'g2', 'f', 'h', 'bv', 'bi', 'bi2',
-}
-
-# 3端子素子シンボルタイプ
-THREE_TERMINAL_SYMBOLS = {
-    'npn', 'pnp', 'nmos', 'pmos', 'njf', 'pjf', 'nigbt',
-    'npn3', 'pnp3', 'npn4', 'pnp4',
-    'nmos4', 'pmos4', 'njf4', 'pjf4',
-}
-
-# 受動素子のみ（旧定義 — 後方互換）
-PASSIVE_SYMBOLS = {'res', 'cap', 'ind', 'ind2', 'voltage', 'current'}
-
 # Zero-ohm "short" symbols: net-ties whose two pins LTspice merges into a
 # single node, dropping the symbol from the netlist. The extractor unions
 # their pins (see _build_net_groups) and emits no component for them.
@@ -539,9 +520,6 @@ _SHORT_SYMBOLS = {'jumper'}
 # map. Excludes A/K/U (special-function / coupling / opamp) which have their
 # own dedicated handling.
 _SPICE_CLASS_LETTERS = set('RCLVIDQMJEFGHBSTX')
-
-# ラウンドトリップ可能な全シンボルタイプ
-SUPPORTED_SYMBOLS = TWO_TERMINAL_SYMBOLS | THREE_TERMINAL_SYMBOLS
 
 
 # =============================================================================
@@ -1012,24 +990,11 @@ class AscParser:
         # Add source directory to .asy search path
         if self.source_dir not in self.asy_search_dirs:
             self.asy_search_dirs.insert(0, self.source_dir)
-        # LTSpice 17+ はUTF-16 LE、それ以前はUTF-8/ASCII
-        # Robust decode (UTF-16 LE/BE w/ or w/o BOM, UTF-8, cp1252) via the
-        # shared decoder -- single source of truth with the CLI reader. The
-        # old per-encoding loop dropped BOM-less UTF-16 .asc (UniversalOpAmp*)
-        # into a NUL-riddled string where 'Version'/'SHEET' never matched.
+        # The shared decoder reads UTF-16 (with or without a BOM), UTF-8 and cp1252.
         from .._shared import decode_asc_bytes
-        for encoding in ('robust',):
-            try:
-                text = decode_asc_bytes(path.read_bytes())
-                if text.startswith('\ufeff'):
-                    text = text[1:]  # BOM除去
-                if 'Version' in text or 'SHEET' in text:
-                    break
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-        else:
+        text = decode_asc_bytes(path.read_bytes()).lstrip('\ufeff')
+        if 'Version' not in text and 'SHEET' not in text:
             raise ValueError(f"Cannot decode {filepath}")
-
         return self.parse_string(text)
 
     def parse_string(self, text: str) -> 'AscParser':
@@ -1211,28 +1176,6 @@ class AscParser:
             return (unique[0],)
 
         return None
-
-    def get_passive_symbols(self) -> List[AscSymbol]:
-        """受動素子（R,C,L,V,I）のシンボルのみ返す"""
-        return [s for s in self.symbols if s.symbol_type in PASSIVE_SYMBOLS]
-
-    def has_only_passives(self) -> bool:
-        """受動素子のみで構成されているか"""
-        for s in self.symbols:
-            if s.symbol_type not in PASSIVE_SYMBOLS:
-                return False
-        return True
-
-    def has_only_supported(self) -> bool:
-        """サポートされた素子のみで構成されているか"""
-        for s in self.symbols:
-            if s.symbol_type not in SUPPORTED_SYMBOLS:
-                return False
-        return True
-
-    def get_symbol_types(self) -> Set[str]:
-        """全シンボルタイプを返す"""
-        return {s.symbol_type for s in self.symbols}
 
 
 # =============================================================================
@@ -1809,57 +1752,3 @@ def asc_to_netlist(filepath: str,
     parser.parse_file(filepath)
     extractor = NetlistExtractor(parser)
     return extractor.extract()
-
-
-def asc_to_cir(asc_path: str, cir_path: str = None,
-               asy_search_dirs: Optional[List[Path]] = None) -> str:
-    """ASCファイルを.cirファイルに変換"""
-    netlist = asc_to_netlist(asc_path, asy_search_dirs=asy_search_dirs)
-    if cir_path is None:
-        cir_path = str(Path(asc_path).with_suffix('.cir'))
-    with open(cir_path, 'w', encoding='utf-8') as f:
-        f.write(netlist)
-    return netlist
-
-
-def classify_asc(filepath: str) -> dict:
-    """ASCファイルを解析して分類情報を返す"""
-    parser = AscParser()
-    try:
-        parser.parse_file(filepath)
-    except Exception as e:
-        return {'error': str(e), 'parseable': False}
-
-    sym_types = parser.get_symbol_types()
-    passive_only = parser.has_only_passives()
-
-    supported_only = all(st in SUPPORTED_SYMBOLS for st in sym_types)
-
-    return {
-        'parseable': True,
-        'num_symbols': len(parser.symbols),
-        'num_wires': len(parser.wires),
-        'num_flags': len(parser.flags),
-        'num_texts': len(parser.texts),
-        'symbol_types': sorted(sym_types),
-        'passive_only': passive_only,
-        'supported_only': supported_only,
-        'has_directives': any(t.is_directive for t in parser.texts),
-    }
-
-
-# =============================================================================
-# テスト
-# =============================================================================
-
-if __name__ == '__main__':
-    import sys
-
-    if len(sys.argv) > 1:
-        filepath = sys.argv[1]
-        print(f"Parsing: {filepath}")
-        print(asc_to_netlist(filepath))
-    else:
-        print("usage: python -m ltspice.parser.asc_parser <file.asc>",
-              file=sys.stderr)
-        sys.exit(2)

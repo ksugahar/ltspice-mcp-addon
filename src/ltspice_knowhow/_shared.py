@@ -52,17 +52,3 @@ def decode_asc_bytes(raw: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
-
-
-def _find_ltspice() -> str | None:
-    """Auto-detect LTspice executable (Windows). Returns None on non-Windows
-    or if LTspice is not installed.
-    """
-    candidates = [
-        Path(os.environ.get("PROGRAMFILES", "")) / "ADI" / "LTspice" / "LTspice.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "ADI" / "LTspice" / "LTspice.exe",
-    ]
-    for p in candidates:
-        if p.exists():
-            return str(p)
-    return None

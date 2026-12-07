@@ -135,10 +135,6 @@ def topology_signature(netlist: str, rounds: int = 8) -> str:
     return _stable_hash(tuple(sorted(comp_color)))
 
 
-def _pin_incidence_count(netlist: str) -> int:
-    return sum(len(component_pins(c)) for c in _parse(netlist))
-
-
 def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
     """Compare two netlists for node-rename-invariant connectivity.
 

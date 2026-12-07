@@ -792,7 +792,6 @@ class CircuitLayouter:
 
     # ノード間隔
     H_SPACING = 192   # 水平ノード間隔
-    V_SPACING = 192   # 垂直ノード間隔（上段→GND）
     TOP_Y = 192       # 上段のY座標
     GND_Y = 384       # GND段のY座標
 
@@ -885,7 +884,7 @@ class CircuitLayouter:
                     term_list.append((pc.terminal4, comp.node_ctrl2))
                 for term, node in term_list:
                     if term in term_owner:
-                        existing_node, existing_idx = term_owner[term]
+                        existing_node, _ = term_owner[term]
                         if existing_node != node:
                             has_overlap = True
                             shift_set.add(i)
@@ -1262,7 +1261,6 @@ class CircuitLayouter:
         if is_3t:
             # 3端子: C/D を上（pos_node）、E/S を下（GND or neg_node）に配置
             # B/G は左に出る（R0配置の場合）
-            ctrl_node = self.node_positions.get(comp.node_ctrl, NodePosition(0, 0))
 
             # C/D 端子の目標座標
             t1_cd = (pos_node.x + ox, pos_node.y)
@@ -2264,50 +2262,6 @@ class AscGenerator:
 
         return wires
 
-    def _make_orthogonal_wires(self, x1: int, y1: int,
-                                x2: int, y2: int
-                                ) -> List[Tuple[int, int, int, int]]:
-        """2点間の直交ワイヤを生成（L字ルーティング）"""
-        wires = []
-
-        if x1 == x2 and y1 == y2:
-            return wires  # 長さ0
-
-        if x1 == x2 or y1 == y2:
-            # 既に直線
-            wires.append((x1, y1, x2, y2))
-        else:
-            # L字ルーティング：まず水平、次に垂直
-            wires.append((x1, y1, x2, y1))
-            wires.append((x2, y1, x2, y2))
-
-        return wires
-
-    def _find_label_nodes(self, parser: NetlistParser) -> List[str]:
-        """ラベルを付けるべきノードを特定
-
-        - グランド以外で、名前が数字のみでないノード
-        - 複数のコンポーネントが接続するノード
-        """
-        ground = parser.get_ground_nodes()
-        node_count: Dict[str, int] = {}
-        for comp in parser.components:
-            node_count[comp.node_pos] = node_count.get(comp.node_pos, 0) + 1
-            node_count[comp.node_neg] = node_count.get(comp.node_neg, 0) + 1
-
-        labels = []
-        for node_name in sorted(parser.get_signal_nodes()):
-            if node_name in ground:
-                continue
-            # 名前が意味のある文字列（数字だけでない）の場合ラベル付け
-            if not node_name.isdigit():
-                labels.append(node_name)
-            # または接続数が3以上（ジャンクション）の場合
-            elif node_count.get(node_name, 0) >= 3:
-                labels.append(node_name)
-
-        return labels
-
     def _calc_sheet_size(self, placed: List[PlacedComponent],
                           node_positions: Dict[str, NodePosition]
                           ) -> Tuple[int, int]:
@@ -2337,10 +2291,6 @@ class AscGenerator:
         max_y = max(max_y, 680)
 
         return (snap(max_x), snap(max_y))
-
-    def _snap(self, val: float) -> int:
-        """グリッドスナップ"""
-        return snap(val)
 
 
 # =============================================================================
@@ -2410,55 +2360,3 @@ class NetlistToAsc:
             print(f'ASC saved: {output_path}')
 
         return asc_content
-
-
-# =============================================================================
-# テスト用
-# =============================================================================
-
-if __name__ == '__main__':
-    # テスト1: 簡単なRC回路
-    netlist_rc = """\
-* RC Lowpass Filter
-V1 in 0 AC 1
-R1 in out 1k
-C1 out 0 1u
-.ac dec 100 1 100k
-.end
-"""
-
-    print("=== Test 1: RC Lowpass ===")
-    converter = NetlistToAsc()
-    asc = converter.convert_string(netlist_rc)
-    print(asc)
-    print()
-
-    # テスト2: RLC直列回路
-    netlist_rlc = """\
-* RLC Series Circuit
-I1 0 in AC 1
-R1 in mid 100
-L1 mid out 10m
-C1 out 0 1u
-.ac dec 100 10 100k
-.end
-"""
-
-    print("=== Test 2: RLC Series ===")
-    asc2 = converter.convert_string(netlist_rlc)
-    print(asc2)
-    print()
-
-    # テスト3: 並列LC回路
-    netlist_plc = """\
-* Parallel LC Tank
-I1 0 top AC 1
-L1 top 0 1m
-C1 top 0 100n
-.ac dec 100 1k 100k
-.end
-"""
-
-    print("=== Test 3: Parallel LC ===")
-    asc3 = converter.convert_string(netlist_plc)
-    print(asc3)

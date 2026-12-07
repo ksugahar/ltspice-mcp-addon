@@ -23,7 +23,7 @@ for path in sorted(glob.glob(os.path.join(HERE, "fixtures", "bidirectional", "*.
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_the_picture_shows_the_netlist(name: str, tmp_path, capsys) -> None:
+def test_the_picture_shows_the_netlist(name: str, tmp_path) -> None:
     pytest.importorskip("schemdraw")
     netlist = CASES[name]
     seen = visible_netlist(netlist_to_schemdraw(netlist, name), netlist, str(tmp_path))

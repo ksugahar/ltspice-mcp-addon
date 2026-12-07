@@ -113,16 +113,6 @@ def _asc_to_netlist_pure_python(asc_text: str) -> str:
     return extractor.extract()
 
 
-@pytest.fixture(autouse=True)
-def _close_matplotlib_figures_after_test():
-    yield
-    try:
-        import matplotlib.pyplot as plt
-    except Exception:
-        return
-    plt.close("all")
-
-
 # =============================================================================
 # Tests
 # =============================================================================

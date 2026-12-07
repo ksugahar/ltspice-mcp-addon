@@ -21,7 +21,7 @@ RC_CIR = FIXTURES / "00_converter_test_rc_lowpass.cir"
 
 
 def run_cli(*args: str, check: bool = False) -> subprocess.CompletedProcess:
-    """Invoke the CLI as `python -m ltspice.cli ARGS`.
+    """Invoke the CLI as `python -m ltspice_knowhow.cli ARGS`.
 
     Using `python -m` avoids depending on whether the console script
     is on PATH in the CI environment.

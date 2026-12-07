@@ -227,17 +227,6 @@ def _texts(part: Part, turn: str) -> List[Tuple[int, str, int, int]]:
     return out
 
 
-def _below(part: Part, turn: str, box: Box) -> int:
-    """The lowest y a part's body, its ground triangles and the first step
-    of the wires leaving its lower pins reach, from its origin."""
-    low = box[3]
-    for i, node in enumerate(part.nodes):
-        px, py = _turned(part.shape.pins[i], turn)
-        if _facing(part, i, turn)[1] == 1:
-            low = max(low, py + (48 if node == '0' else GRID))
-    return low
-
-
 def _text_box(x: int, y: int, text: str) -> Box:
     return x, y - TEXT_HEIGHT // 2, x + text_width(text), y + TEXT_HEIGHT // 2
 

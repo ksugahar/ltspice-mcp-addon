@@ -3,7 +3,7 @@
 #
 # Copy this file to `.github/workflows/asc-check.yml` in any repository
 # that stores `.asc` schematics under version control.  The workflow
-# installs ltspice-convert from the fork and runs `ltspice-convert --check --strict` on
+# installs ltspice-convert from ltspice-mcp-addon and runs `ltspice-convert --check --strict` on
 # every `.asc` file under the repo, surfacing topology / vendor-symbol
 # gaps before they reach `main`.
 # =============================================================================
@@ -33,7 +33,7 @@ jobs:
       - name: Install ltspice-convert
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "ltspice-mcp[schemdraw] @ git+https://github.com/ksugahar/ltspice-mcp"
+          python -m pip install "ltspice-mcp-addon[schemdraw] @ git+https://github.com/ksugahar/ltspice-mcp-addon"
 
       # Optional: vendor `.asy` libraries you ship in your own repo.
       # Multiple paths are joined with `;` on Windows, `:` on Linux.

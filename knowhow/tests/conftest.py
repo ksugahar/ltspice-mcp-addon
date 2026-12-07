@@ -12,6 +12,7 @@ absent (see ``test_ltspice_backend.py``).
 from __future__ import annotations
 
 import os
+import sys
 
 import pytest
 
@@ -28,3 +29,12 @@ collect_ignore_glob = ["fixtures/*"]
 @pytest.fixture(autouse=True)
 def _deterministic_pure_python_backend(monkeypatch):
     monkeypatch.setenv("LTSPICE_NETLIST_PREFER", "0")
+
+
+@pytest.fixture(autouse=True)
+def _close_figures():
+    """Close the figures a test drew, so a long run keeps no hundreds open."""
+    yield
+    plt = sys.modules.get("matplotlib.pyplot")
+    if plt is not None:
+        plt.close("all")

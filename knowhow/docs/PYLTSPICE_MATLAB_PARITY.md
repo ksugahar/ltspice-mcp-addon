@@ -22,7 +22,7 @@ MATLAB camelCase names are both part of the contract.
 | ASC editing | `ltspice.AscEditor`, `SchematicEditor` | Native MATLAB core value/directive/component operations; graphical wire/move/scale parity remains incomplete |
 | Simulation | `ltspice.SimRunner`, `RunTask`, `SimCommander`, `LTspice` | Native MATLAB synchronous execution and batch/parallel execution; asynchronous callback/task filtering remains incomplete |
 | Log reading | `ltspice.LTSpiceLogReader`, `LogReader` | Native MATLAB scalar measure API; stepped condition filtering and complex dataset transforms remain incomplete |
-| Simulink | (not in this fork) | Simulink-coupled, so it stayed out of `knowhow/` (see `knowhow/PROVENANCE.md`). Readable Level-2 MATLAB S-Function; arbitrary fixed-at-compile vector input width through `InputNames` |
+| Simulink | `ltspice.simulink` | Native MATLAB; readable Level-2 MATLAB S-Function; arbitrary fixed-at-compile vector input width through `InputNames` |
 
 ## MEX promotion boundary
 
