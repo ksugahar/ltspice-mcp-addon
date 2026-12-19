@@ -13,7 +13,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
 ]
 dependencies = [
-    "mcp>=2.3,<3.0",
+    "mcp>=2.4,<3.0",
 ]
 
 [project.optional-dependencies]
