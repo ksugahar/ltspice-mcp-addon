@@ -1,13 +1,14 @@
-# PyLTSpice 6.0.1 to MATLAB compatibility inventory
+# spicelib 1.6.4 to MATLAB compatibility inventory
 
-Reference package: PyLTSpice 6.0.1 with spicelib 1.6.3. The reference was
+Reference package: spicelib 1.6.4, where the classes the LTspice tools use
+live (PyLTSpice is spicelib with LTspice selected). The reference was
 installed in an isolated temporary environment for public-signature inspection;
 its source is not copied into this repository.
 
 ## Definition of complete
 
-The port is complete only when every public PyLTSpice top-level class and method
-is classified in `knowhow/matlab/pyltspice_api_compatibility.json`, every `native-matlab`
+The port is complete only when every public spicelib class and method an LTspice
+workflow uses is classified in `knowhow/matlab/spicelib_api_compatibility.json`, every `native-matlab`
 or `native-mex` entry has a MATLAB regression test, and the checked inventory
 contains no `missing` entry.  snake_case compatibility aliases and the idiomatic
 MATLAB camelCase names are both part of the contract.
@@ -20,7 +21,7 @@ MATLAB camelCase names are both part of the contract.
 | RAW write | `ltspice.RawWrite` | Native MATLAB ASCII writer; real/complex round-trip |
 | Netlist editing | `ltspice.SpiceEditor`, `SpiceCircuit` | Native MATLAB core editing and query operations; hierarchy and component-attribute parity remain incomplete |
 | ASC editing | `ltspice.AscEditor`, `SchematicEditor` | Native MATLAB core value/directive/component operations; graphical wire/move/scale parity remains incomplete |
-| Simulation | `ltspice.SimRunner`, `RunTask`, `SimCommander`, `LTspice` | Native MATLAB synchronous execution and batch/parallel execution; asynchronous callback/task filtering remains incomplete |
+| Simulation | `ltspice.SimRunner`, `RunTask`, `LTspice` | Native MATLAB synchronous execution and batch/parallel execution; asynchronous callback/task filtering remains incomplete |
 | Log reading | `ltspice.LTSpiceLogReader`, `LogReader` | Native MATLAB scalar measure API; stepped condition filtering and complex dataset transforms remain incomplete |
 | Simulink | `ltspice.simulink` | Native MATLAB; readable Level-2 MATLAB S-Function; arbitrary fixed-at-compile vector input width through `InputNames` |
 
@@ -34,7 +35,7 @@ opaque `uint64` handles and remains owned by the Level-2 MATLAB wrapper.
 
 ## Remaining gates
 
-1. Generate the exhaustive method manifest from the pinned Python packages and
+1. Generate the exhaustive method manifest from the pinned spicelib and
    fail CI when the upstream signature changes.
 2. Complete hierarchical netlist and graphical ASC editing.
 3. Complete asynchronous `SimRunner`/`RunTask` behavior and callback semantics.
@@ -44,4 +45,4 @@ opaque `uint64` handles and remains owned by the Level-2 MATLAB wrapper.
    LTspice release.
 
 Until all five gates pass, documentation and release notes must say
-"PyLTSpice-compatible core" rather than "complete PyLTSpice port".
+"spicelib-compatible core" rather than "complete spicelib port".

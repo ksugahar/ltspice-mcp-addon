@@ -1,5 +1,5 @@
 classdef Trace
-    %TRACE One RAW trace with PyLTSpice-compatible step slicing.
+    %TRACE One RAW trace with spicelib-compatible step slicing.
     properties (SetAccess=private), Name (1,1) string; Data (:,1); StepRanges (:,2) double; end
     methods
         function obj=Trace(name,data,stepRanges), obj.Name=string(name); obj.Data=data(:); obj.StepRanges=stepRanges; end

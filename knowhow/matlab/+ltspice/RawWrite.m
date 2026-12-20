@@ -14,7 +14,7 @@ classdef RawWrite < handle
                     error("ltspice:TraceNotFound", ...
                         "Trace index must be a finite integer scalar.");
                 end
-                % PyLTSpice integer trace references are zero-based.
+                % spicelib integer trace references are zero-based.
                 j=double(reference)+1;
             else
                 j=find(cellfun(@(x)strcmpi(x.Name,string(reference)), ...

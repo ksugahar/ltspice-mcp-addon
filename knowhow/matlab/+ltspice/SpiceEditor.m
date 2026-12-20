@@ -116,7 +116,7 @@ classdef SpiceEditor < handle
         end
         function writeNetlist(obj,path),obj.saveAs(path);end
         function saveNetlist(obj,path),obj.saveAs(path);end
-        % PyLTSpice spelling aliases.
+        % spicelib spelling aliases.
         function set_parameter(obj,varargin),obj.setParameter(varargin{:});end
         function x=get_parameter(obj,varargin),x=obj.getParameter(varargin{:});end
         function x=get_all_parameter_names(obj),x=obj.getAllParameterNames();end

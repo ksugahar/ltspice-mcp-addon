@@ -1,5 +1,5 @@
 classdef RawRead
-    %RAWREAD MATLAB-native PyLTSpice-compatible RAW reader facade.
+    %RAWREAD MATLAB-native spicelib-compatible RAW reader facade.
     properties (SetAccess=private), Data (1,1) struct; Path (1,1) string; end
     methods
         function obj=RawRead(path)
@@ -70,7 +70,7 @@ classdef RawRead
         function toExcel(obj,filename,columns,step)
             if nargin<3,columns=[];end, if nargin<4,step=-1;end, writetable(obj.toTable(columns,step),filename);
         end
-        % PyLTSpice spelling aliases.
+        % spicelib spelling aliases.
         function x=get_trace_names(obj),x=obj.getTraceNames();end
         function x=get_trace(obj,r),x=obj.getTraceObject(r);end
         function x=get_wave(obj,r,s),if nargin<3,s=0;end,x=obj.getWave(r,s);end
@@ -96,7 +96,7 @@ classdef RawRead
                     error("ltspice:TraceNotFound", ...
                         "Trace index must be a finite integer scalar.");
                 end
-                % PyLTSpice integer trace references are zero-based.
+                % spicelib integer trace references are zero-based.
                 j=double(reference)+1;
             else
                 j=find(strcmpi(obj.Data.names,string(reference)),1);
