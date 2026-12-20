@@ -10,13 +10,24 @@ classdef LogReader
             row=strcmpi(obj.Measures.Name,string(name)); if ~any(row), error("ltspice:MeasureNotFound","Measure not found: %s",name); end
             value=obj.Measures.Value(find(row,1));
         end
-        function names=getMeasureNames(obj),names=obj.Measures.Name;end
+        function names=getMeasureNames(obj),names=unique(obj.Measures.Name,"stable");end
         function value=getMeasureValue(obj,name,step)
+            % step counts from 0. In a .step run a step whose measure failed, or that is not in the log, gives NaN.
             rows=find(strcmpi(obj.Measures.Name,string(name)));if isempty(rows),error("ltspice:MeasureNotFound","Measure not found: %s",name);end
-            if nargin<3||isempty(step),step=0;end,index=double(step)+1;if index>numel(rows),value=[];else,value=obj.Measures.Value(rows(index));end
+            if nargin<3||isempty(step),step=0;end
+            stepped=rows(isfinite(obj.Measures.Step(rows)));
+            if ~isempty(stepped)
+                match=stepped(obj.Measures.Step(stepped)==double(step)+1);
+                if isempty(match),value=NaN;else,value=obj.Measures.Value(match(1));end
+                return
+            end
+            index=double(step)+1;if index>numel(rows),value=[];else,value=obj.Measures.Value(rows(index));end
         end
         function values=getMeasureValuesAtSteps(obj,name,steps)
-            if nargin<3||isempty(steps),steps=0:sum(strcmpi(obj.Measures.Name,string(name)))-1;end
+            if nargin<3||isempty(steps)
+                rows=strcmpi(obj.Measures.Name,string(name));numbers=obj.Measures.Step(rows);
+                if any(isfinite(numbers)),steps=numbers(isfinite(numbers))'-1;else,steps=0:nnz(rows)-1;end
+            end
             values=arrayfun(@(s)obj.getMeasureValue(name,s),steps);
         end
         function value=avgMeasureValue(obj,name,steps),if nargin<3,steps=[];end,value=mean(obj.getMeasureValuesAtSteps(name,steps));end
@@ -53,10 +64,17 @@ classdef LogReader
     end
     methods (Access=private)
         function out=parseMeasures(obj)
-            rows=regexp(char(obj.Text),'(?m)^\s*([A-Za-z_]\w*)\s*(?::[^\r\n=]*)?=\s*([-+0-9.eE]+)','tokens');
-            names=strings(0,1); values=zeros(0,1);
-            for k=1:numel(rows), v=str2double(rows{k}{2}); if isfinite(v), names(end+1,1)=string(rows{k}{1}); values(end+1,1)=v; end, end %#ok<AGROW>
-            out=table(names,values,'VariableNames',{'Name','Value'});
+            % One row per value: "name: ...=value" lines (Step NaN; header lines such as "tnom = 27" have no colon and are not measures), and the step tables a .step run writes
+            % under "Measurement: name", where a failed step reads "failed" and is kept as NaN.
+            text=char(obj.Text); names=strings(0,1); steps=zeros(0,1); values=zeros(0,1);
+            rows=regexp(text,'(?m)^[ \t]*([A-Za-z_]\w*):[^\r\n=]*=[ \t]*([-+0-9.eE]+)','tokens');
+            for k=1:numel(rows), v=str2double(rows{k}{2}); if isfinite(v), names(end+1,1)=string(rows{k}{1}); steps(end+1,1)=NaN; values(end+1,1)=v; end, end %#ok<AGROW>
+            blocks=regexp(text,'(?m)^Measurement:[ \t]*(\S+)[ \t]*\r?\n[ \t]*step\t[^\r\n]*((?:\r?\n[ \t]*\d+\t[^\r\n]*)*)','tokens');
+            for k=1:numel(blocks)
+                cells=regexp(blocks{k}{2},'(?m)^[ \t]*(\d+)\t([^\t\r\n]*)','tokens');
+                for j=1:numel(cells), names(end+1,1)=string(blocks{k}{1}); steps(end+1,1)=str2double(cells{j}{1}); values(end+1,1)=str2double(cells{j}{2}); end %#ok<AGROW>
+            end
+            out=table(names,steps,values,'VariableNames',{'Name','Step','Value'});
         end
         function out=parseSteps(obj)
             tokens=regexp(obj.Text,'(?im)^\.step\s+([^\r\n]+)','tokens');if isempty(tokens),out=table();return,end

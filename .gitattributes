@@ -5,3 +5,4 @@
 # Recorded simulator output stays byte for byte as recorded.
 tests/fixtures/** -text
 knowhow/tests/fixtures/** -text
+knowhow/matlab/tests/fixtures/*.log -text

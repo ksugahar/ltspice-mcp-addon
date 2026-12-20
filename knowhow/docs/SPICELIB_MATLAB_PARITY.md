@@ -22,7 +22,7 @@ MATLAB camelCase names are both part of the contract.
 | Netlist editing | `ltspice.SpiceEditor`, `SpiceCircuit` | Native MATLAB core editing and query operations; hierarchy and component-attribute parity remain incomplete |
 | ASC editing | `ltspice.AscEditor`, `SchematicEditor` | Native MATLAB core value/directive/component operations; graphical wire/move/scale parity remains incomplete |
 | Simulation | `ltspice.SimRunner`, `RunTask`, `LTspice` | Native MATLAB synchronous execution and batch/parallel execution; asynchronous callback/task filtering remains incomplete |
-| Log reading | `ltspice.LTSpiceLogReader`, `LogReader` | Native MATLAB scalar measure API; stepped condition filtering and complex dataset transforms remain incomplete |
+| Log reading | `ltspice.LTSpiceLogReader`, `LogReader` | Native MATLAB measure API, including the step tables a `.step` run writes (a failed step reads as NaN); filtering steps by condition and complex dataset transforms remain incomplete |
 | Simulink | `ltspice.simulink` | Native MATLAB; readable Level-2 MATLAB S-Function; arbitrary fixed-at-compile vector input width through `InputNames` |
 
 ## MEX promotion boundary
@@ -39,7 +39,7 @@ opaque `uint64` handles and remains owned by the Level-2 MATLAB wrapper.
    fail CI when the upstream signature changes.
 2. Complete hierarchical netlist and graphical ASC editing.
 3. Complete asynchronous `SimRunner`/`RunTask` behavior and callback semantics.
-4. Complete multi-plot RAW, stepped-log query, operating-point, alias,
+4. Complete multi-plot RAW, stepped-log condition query, operating-point, alias,
    back-annotation, and property readers.
 5. Run MATLAB and Simulink E2E tests on validation host and development host with the current ADI
    LTspice release.
