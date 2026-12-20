@@ -1,0 +1,30 @@
+LTspice 26.1.1 for Windows
+Circuit: <folder>\four.cir
+solver = Normal
+tnom = 27
+temp = 27
+method = trap
+.OP point found by inspection.
+.OP point found by inspection.
+Total iterations: 10034
+
+Files loaded:
+<folder>\four.cir
+
+Fourier components of V(out)
+N-Period=1
+DC component:-7.28288e-10
+
+Harmonic	Frequency	 Fourier 	Normalized	 Phase  	Normalized
+ Number 	  [Hz]   	Component	 Component	[degree]	Phase [deg]
+    1   	 1.000e+03	 7.071e-01	 1.000e+00	  135.00°	    0.00°
+    2   	 2.000e+03	 1.299e-09	 1.837e-09	  172.35°	   37.35°
+    3   	 3.000e+03	 7.098e-10	 1.004e-09	 -113.91°	 -248.91°
+Partial Harmonic Distortion: 0.000000%
+Total Harmonic Distortion:   0.000144%
+
+vrms: RMS(V(out))=0.499997435233 FROM 0.003 TO 0.005
+vinrms: RMS(V(in))=0.707104444302 FROM 0.003 TO 0.005
+gain: vrms/vinrms=0.707105490938
+tup: V(out)=0.5 AT 0.00124993951268
+v4: V(out)=-0.499997886623 at 0.004

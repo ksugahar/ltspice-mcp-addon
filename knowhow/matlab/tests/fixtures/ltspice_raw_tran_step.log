@@ -1,0 +1,19 @@
+LTspice 26.1.1 for Windows
+Circuit: <folder>\tran_step.cir
+
+.step r=1000
+solver = Normal
+tnom = 27
+temp = 27
+method = trap
+.OP point found by inspection.
+.OP point found by inspection.
+
+.step r=3000
+.OP point found by inspection.
+.OP point found by inspection.
+Total iterations: 58
+
+Files loaded:
+<folder>\tran_step.cir
+

@@ -1,0 +1,5 @@
+* ltspice_edit_lib.lib - library subcircuit for the editor tests
+.subckt LIBRC a b
+R1 a b 2k
+C1 a b 1n
+.ends LIBRC

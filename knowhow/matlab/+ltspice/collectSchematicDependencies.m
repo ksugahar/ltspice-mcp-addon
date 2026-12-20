@@ -8,6 +8,9 @@ manifest=struct("schema","ltspice.schematic_dependencies.v1","root",root, ...
  function walk(path)
   path=canonical(path); if any(visited==path),return,end; visited(end+1)=path; files(end+1)=path;
   folder=string(fileparts(path)); rows=splitlines(string(fileread(path)));
+  % A BLOCK symbol stands for the same-named schematic next to it (hierarchical design).
+  [~,stem,extension]=fileparts(path); block=fullfile(folder,stem+".asc");
+  if lower(string(extension))==".asy"&&any(~cellfun(@isempty,regexp(cellstr(rows),'^\s*SymbolType\s+BLOCK','once','ignorecase')))&&isfile(block),walk(block);end
   for i=1:numel(rows)
    row=strtrim(rows(i)); candidates=strings(0,1);
    symbol=regexp(char(row),'^SYMBOL\s+(\S+)','tokens','once','ignorecase');

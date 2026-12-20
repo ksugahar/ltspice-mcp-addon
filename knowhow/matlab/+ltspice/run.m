@@ -2,7 +2,10 @@ function result = run(netlistFile, options)
 %RUN Execute an LTspice netlist and return parsed waveform data.
 %   RESULT = ltspice.run(FILE, Parameters=STRUCT) copies FILE to a
 %   run directory, replaces matching .param assignments, runs LTspice in
-%   batch mode, and reads the ASCII RAW output without Simscape.
+%   batch mode, and reads the RAW output without Simscape. Switches are
+%   extra LTspice command-line switches (see ltspice.LTspice.validSwitch),
+%   placed after the netlist; ExeLog writes the console output to
+%   <stem>.exe.log beside the run netlist.
 arguments
     netlistFile (1,1) string {mustBeFile}
     options.Parameters (1,1) struct = struct()
@@ -10,6 +13,8 @@ arguments
     options.OutputDirectory (1,1) string = ""
     options.Timeout_s (1,1) double {mustBePositive} = 300
     options.RawFormat (1,1) string {mustBeMember(options.RawFormat,["ascii","binary"])} = "binary"
+    options.Switches (1,:) string = strings(1,0)
+    options.ExeLog (1,1) logical = false
 end
 
 executable = ltspice.findExecutable(Executable=options.Executable);
@@ -52,7 +57,7 @@ if isfile(rawFile),delete(rawFile);end
 if isfile(logFile),delete(logFile);end
 started = tic;
 [status, commandOutput] = executeLTspice( ...
-    executable, runNetlist, options.Timeout_s, options.RawFormat);
+    executable, runNetlist, options.Timeout_s, options.RawFormat, options.Switches, options.ExeLog);
 elapsed = toc(started);
 logText = "";
 if isfile(logFile)
@@ -92,51 +97,17 @@ end
 end
 
 function [status, output] = executeLTspice( ...
-        executable, runNetlist, timeout_s, rawFormat)
-if ~ispc
-    asciiFlag=""; if rawFormat=="ascii", asciiFlag=" -ascii"; end
-    command = sprintf('"%s" "%s"%s -b -run', executable, runNetlist, asciiFlag);
-    [status, output] = system(command);
-    return
-end
-
-ltArgs={'-Run','-b'}; if rawFormat=="ascii",ltArgs{end+1}='-ascii';end; ltArgs{end+1}=char(runNetlist);
-quoted=cellfun(@(x)"'"+replace(string(x),"'","''")+"'",ltArgs);
-stdoutFile=string(runNetlist)+".stdout.txt";stderrFile=string(runNetlist)+".stderr.txt";
-script="$p=Start-Process -FilePath '"+replace(executable,"'","''")+"' -ArgumentList @("+join(quoted,",")+") -RedirectStandardOutput '"+replace(stdoutFile,"'","''")+"' -RedirectStandardError '"+replace(stderrFile,"'","''")+"' -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode";
-encoded=matlab.net.base64encode(unicode2native(char(script),'UTF-16LE'));
-info = System.Diagnostics.ProcessStartInfo();
-info.FileName = 'pwsh'; info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+string(encoded);
-info.UseShellExecute=false; info.CreateNoWindow=true;
-info.RedirectStandardOutput=false;info.RedirectStandardError=false;
-process = System.Diagnostics.Process();
-process.StartInfo = info;
-if ~process.Start()
-    error("ltspice:ProcessStart", "Could not start LTspice.");
-end
-cleanup = onCleanup(@() stopOwnedProcess(process)); %#ok<NASGU,MSNU>
-started = tic;
-while toc(started) <= timeout_s
-    if process.HasExited
-        break
-    end
-    pause(0.05);
-end
-if ~process.HasExited
-    terminated=stopOwnedProcess(process);
+        executable, runNetlist, timeout_s, rawFormat, switches, exeLog)
+process=ltspice.internal.LTspiceProcess.start(executable,string(runNetlist), ...
+    RawFormat=rawFormat,Switches=switches,ExeLog=exeLog);
+if ~process.wait(timeout_s)
+    terminated=process.kill();
     if ~terminated,error("ltspice:TimeoutCleanup","LTspice exceeded Timeout_s=%g and its process tree could not be confirmed terminated.",timeout_s);end
     error("ltspice:Timeout", ...
         "LTspice exceeded Timeout_s=%g; its owned process tree was terminated.", timeout_s);
 end
-status=double(process.ExitCode);
-output="";
-if isfile(stdoutFile),output=output+string(fileread(stdoutFile));delete(stdoutFile);end
-if isfile(stderrFile),output=output+string(fileread(stderrFile));delete(stderrFile);end
-clear cleanup
-end
-
-function terminated=stopOwnedProcess(process)
-terminated=ltspice.internal.terminateProcessTree(process);
+status=process.exitCode();
+output=process.output();
 end
 
 function text = applyParameters(text, parameters)

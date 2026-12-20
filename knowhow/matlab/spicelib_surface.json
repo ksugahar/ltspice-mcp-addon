@@ -1,0 +1,899 @@
+{
+ "classes": {
+  "AscEditor": {
+   "add_component": {
+    "kind": "method",
+    "signature": "(self, component: spicelib.editor.base_schematic.SchematicComponent, **kwargs) -> None"
+   },
+   "add_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction: str) -> None"
+   },
+   "add_instructions": {
+    "kind": "method",
+    "signature": "(self, *instructions) -> None"
+   },
+   "add_library_paths": {
+    "kind": "method",
+    "signature": "(self, *paths)"
+   },
+   "begin_update": {
+    "kind": "method",
+    "signature": "(self) -> spicelib.editor.updates.UpdatePermission"
+   },
+   "circuit_file": {
+    "kind": "property"
+   },
+   "copy_from": {
+    "kind": "method",
+    "signature": "(self, editor: 'BaseSchematic') -> None"
+   },
+   "custom_lib_paths": {
+    "kind": "attribute"
+   },
+   "editor": {
+    "kind": "property"
+   },
+   "end_update": {
+    "kind": "method",
+    "signature": "(self, name: str, value: str | int | float | None, updates: spicelib.editor.updates.UpdateType)"
+   },
+   "get_all_parameter_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_component": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> spicelib.editor.base_schematic.SchematicComponent"
+   },
+   "get_component_attribute": {
+    "kind": "method",
+    "signature": "(self, reference: str, attribute: str) -> str"
+   },
+   "get_component_floatvalue": {
+    "kind": "method",
+    "signature": "(self, element: str) -> float"
+   },
+   "get_component_nodes": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> list"
+   },
+   "get_component_parameters": {
+    "kind": "method",
+    "signature": "(self, element: str, as_dicts: bool = False) -> dict"
+   },
+   "get_component_position": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> tuple[spicelib.editor.base_schematic.Point, spicelib.editor.base_schematic.ERotation]"
+   },
+   "get_component_value": {
+    "kind": "method",
+    "signature": "(self, element: str) -> str"
+   },
+   "get_components": {
+    "kind": "method",
+    "signature": "(self, prefixes='*') -> list"
+   },
+   "get_parameter": {
+    "kind": "method",
+    "signature": "(self, param: str) -> str"
+   },
+   "get_subcircuit": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> 'AscEditor'"
+   },
+   "get_subcircuit_named": {
+    "kind": "method",
+    "signature": "(self, name: str) -> 'BaseSubCircuit'"
+   },
+   "is_read_only": {
+    "kind": "method",
+    "signature": "(self) -> bool"
+   },
+   "prepare_for_simulator": {
+    "kind": "method",
+    "signature": "(cls, simulator: spicelib.sim.simulator.Simulator) -> None"
+   },
+   "remove_Xinstruction": {
+    "kind": "method",
+    "signature": "(self, search_pattern: str) -> bool"
+   },
+   "remove_component": {
+    "kind": "method",
+    "signature": "(self, designator: str)"
+   },
+   "remove_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction: str) -> bool"
+   },
+   "reset_netlist": {
+    "kind": "method",
+    "signature": "(self, **kwargs) -> bool"
+   },
+   "save_as": {
+    "kind": "method",
+    "signature": "(self, new_circuit_filepath: str | pathlib.Path) -> None"
+   },
+   "save_netlist": {
+    "kind": "method",
+    "signature": "(self, run_netlist_file: str | pathlib.Path | _io.StringIO) -> None"
+   },
+   "scale": {
+    "kind": "method",
+    "signature": "(self, offset_x, offset_y, scale_x, scale_y: float, round_fun: Optional[Callable[[float], int | float]] = None) -> None"
+   },
+   "set_component_attribute": {
+    "kind": "method",
+    "signature": "(self, reference: str, attribute: str, value: str) -> None"
+   },
+   "set_component_parameters": {
+    "kind": "method",
+    "signature": "(self, element: str, **kwargs) -> None"
+   },
+   "set_component_position": {
+    "kind": "method",
+    "signature": "(self, reference: str, position: spicelib.editor.base_schematic.Point, rotation: spicelib.editor.base_schematic.ERotation) -> None"
+   },
+   "set_component_value": {
+    "kind": "method",
+    "signature": "(self, device: str, value: str | float | int | complex) -> None"
+   },
+   "set_component_values": {
+    "kind": "method",
+    "signature": "(self, **kwargs)"
+   },
+   "set_custom_library_paths": {
+    "kind": "method",
+    "signature": "(cls, *paths) -> None"
+   },
+   "set_element_model": {
+    "kind": "method",
+    "signature": "(self, element: str, model: str) -> None"
+   },
+   "set_parameter": {
+    "kind": "method",
+    "signature": "(self, param: str, value: str | int | float) -> None"
+   },
+   "set_parameters": {
+    "kind": "method",
+    "signature": "(self, **kwargs)"
+   },
+   "simulator_lib_paths": {
+    "kind": "attribute"
+   },
+   "symbol_cache": {
+    "kind": "attribute"
+   },
+   "updated": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "was_modified": {
+    "kind": "property"
+   },
+   "write_netlist": {
+    "kind": "method",
+    "signature": "(self, run_netlist_file: str | pathlib.Path) -> None"
+   }
+  },
+  "LTSpiceLogReader": {
+   "avg_measure_value": {
+    "kind": "method",
+    "signature": "(self, measure: 'str', steps: 'None | int | Iterable' = None) -> 'float | int | str | LTComplex'"
+   },
+   "export_data": {
+    "kind": "method",
+    "signature": "(self, export_file: str, encoding=None, append_with_line_prefix=None)"
+   },
+   "get_measure_names": {
+    "kind": "method",
+    "signature": "(self) -> 'list[str]'"
+   },
+   "get_measure_value": {
+    "kind": "method",
+    "signature": "(self, measure: 'str', step: 'int | slice' = None, **kwargs) -> 'float | int | str | LTComplex | None'"
+   },
+   "get_measure_values_at_steps": {
+    "kind": "method",
+    "signature": "(self, measure: 'str', steps: 'int | Iterable | None') -> 'list[float | int | str | LTComplex]'"
+   },
+   "get_step_vars": {
+    "kind": "method",
+    "signature": "(self) -> 'list[str]'"
+   },
+   "has_steps": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "max_measure_value": {
+    "kind": "method",
+    "signature": "(self, measure: 'str', steps: 'None | int | Iterable' = None) -> 'float | int | str'"
+   },
+   "min_measure_value": {
+    "kind": "method",
+    "signature": "(self, measure: 'str', steps: 'None | int | Iterable' = None) -> 'float | int | str'"
+   },
+   "obtain_amplitude_and_phase_from_complex_values": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "plot_histogram": {
+    "kind": "method",
+    "signature": "(self, param, steps: 'None | int | Iterable' = None, bins=50, normalized=True, sigma=3.0, title=None, image_file=None, **kwargs)"
+   },
+   "split_complex_values_on_datasets": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "steps_with_conditions": {
+    "kind": "method",
+    "signature": "(self, **conditions) -> 'list[int]'"
+   },
+   "steps_with_parameter_equal_to": {
+    "kind": "method",
+    "signature": "(self, param: 'str', value: 'str | int | float') -> 'list[int]'"
+   }
+  },
+  "LTspice": {
+   "create_from": {
+    "kind": "method",
+    "signature": "(cls, path_to_exe, process_name=None)"
+   },
+   "create_netlist": {
+    "kind": "method",
+    "signature": "(cls, circuit_file: str | pathlib.Path, cmd_line_switches: list | None = None, timeout: float | None = None, stdout=None, stderr=None, cwd: str | pathlib.Path | None = None, exe_log: bool = False) -> pathlib.Path"
+   },
+   "expand_and_check_local_dir": {
+    "kind": "method",
+    "signature": "(path: str, exe_path: str = None) -> str | None"
+   },
+   "get_default_library_paths": {
+    "kind": "method",
+    "signature": "(cls) -> list[str]"
+   },
+   "guess_process_name": {
+    "kind": "method",
+    "signature": "(exe: str) -> str"
+   },
+   "is_available": {
+    "kind": "method",
+    "signature": "(cls)"
+   },
+   "ltspice_args": {
+    "kind": "attribute"
+   },
+   "process_name": {
+    "kind": "attribute"
+   },
+   "raw_extension": {
+    "kind": "attribute"
+   },
+   "run": {
+    "kind": "method",
+    "signature": "(cls, netlist_file: str | pathlib.Path, cmd_line_switches: list | None = None, timeout: float | None = None, stdout=None, stderr=None, cwd: str | pathlib.Path | None = None, exe_log: bool = False) -> int"
+   },
+   "spice_exe": {
+    "kind": "attribute"
+   },
+   "using_macos_native_sim": {
+    "kind": "method",
+    "signature": "(cls) -> bool"
+   },
+   "valid_switch": {
+    "kind": "method",
+    "signature": "(cls, switch: str, path: str = '') -> list"
+   }
+  },
+  "RawRead": {
+   "aliases": {
+    "kind": "property"
+   },
+   "axis": {
+    "kind": "property"
+   },
+   "backannotations": {
+    "kind": "property"
+   },
+   "dialect": {
+    "kind": "property"
+   },
+   "encoding": {
+    "kind": "property"
+   },
+   "export": {
+    "kind": "method",
+    "signature": "(self, columns: list | None = None, step: int | list[int] = -1, **kwargs) -> dict[str, list]"
+   },
+   "flags": {
+    "kind": "property"
+   },
+   "get_axis": {
+    "kind": "method",
+    "signature": "(self, step: int = 0) -> numpy.ndarray | list[float]"
+   },
+   "get_len": {
+    "kind": "method",
+    "signature": "(self, step: int = 0) -> int"
+   },
+   "get_nr_plots": {
+    "kind": "method",
+    "signature": "(self) -> int"
+   },
+   "get_plot_name": {
+    "kind": "method",
+    "signature": "(self) -> str"
+   },
+   "get_plot_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_raw_properties": {
+    "kind": "method",
+    "signature": "(self) -> dict[str, str]"
+   },
+   "get_raw_property": {
+    "kind": "method",
+    "signature": "(self, property_name=None) -> str | dict[str, str]"
+   },
+   "get_steps": {
+    "kind": "method",
+    "signature": "(self, **kwargs) -> list[int] | range"
+   },
+   "get_time_axis": {
+    "kind": "method",
+    "signature": "(self, step: int = 0) -> numpy.ndarray"
+   },
+   "get_trace": {
+    "kind": "method",
+    "signature": "(self, trace_ref: str | int) -> spicelib.raw.raw_classes.Axis | spicelib.raw.raw_classes.TraceRead"
+   },
+   "get_trace_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_wave": {
+    "kind": "method",
+    "signature": "(self, trace_ref: str | int, step: int = 0) -> numpy.ndarray"
+   },
+   "has_axis": {
+    "kind": "property"
+   },
+   "nPoints": {
+    "kind": "property"
+   },
+   "nVariables": {
+    "kind": "property"
+   },
+   "plots": {
+    "kind": "property"
+   },
+   "raw_params": {
+    "kind": "property"
+   },
+   "raw_type": {
+    "kind": "property"
+   },
+   "steps": {
+    "kind": "property"
+   },
+   "to_csv": {
+    "kind": "method",
+    "signature": "(self, filename: str | pathlib.Path, columns: list[str] | None = None, step: int | list[int] = -1, separator=',', **kwargs)"
+   },
+   "to_dataframe": {
+    "kind": "method",
+    "signature": "(self, columns: list | None = None, step: int | list[int] = -1, **kwargs)"
+   },
+   "to_excel": {
+    "kind": "method",
+    "signature": "(self, filename: str | pathlib.Path, columns: list | None = None, step: int | list[int] = -1, **kwargs)"
+   }
+  },
+  "RawWrite": {
+   "add_trace": {
+    "kind": "method",
+    "signature": "(self, trace: spicelib.raw.raw_write.Trace)"
+   },
+   "add_traces_from_raw": {
+    "kind": "method",
+    "signature": "(self, other: spicelib.raw.raw_read.RawRead, trace_filter: list | tuple | str, **kwargs)"
+   },
+   "get_trace": {
+    "kind": "method",
+    "signature": "(self, trace_ref)"
+   },
+   "save": {
+    "kind": "method",
+    "signature": "(self, filename: pathlib.Path | str)"
+   }
+  },
+  "RunTask": {
+   "edits": {
+    "kind": "property"
+   },
+   "get_results": {
+    "kind": "method",
+    "signature": "(self) -> typing.Any | tuple[str, str] | None"
+   },
+   "print_info": {
+    "kind": "method",
+    "signature": "(self, logger_fun: collections.abc.Callable[[str], None], message: str)"
+   },
+   "run": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "value": {
+    "kind": "method",
+    "signature": "(self, reference) -> str | int | float | None"
+   },
+   "wait_results": {
+    "kind": "method",
+    "signature": "(self) -> typing.Any | tuple[str, str]"
+   }
+  },
+  "SimRunner": {
+   "active_threads": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "add_command_line_switch": {
+    "kind": "method",
+    "signature": "(self, switch, path='')"
+   },
+   "cleanup_files": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "clear_command_line_switches": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "create_raw_file_with": {
+    "kind": "method",
+    "signature": "(self, raw_filename: pathlib.Path | str, save: list[str], conditions: collections.abc.Callable[[spicelib.sim.run_task.RunTask], bool] | dict | None) -> bool"
+   },
+   "export_sim_log": {
+    "kind": "method",
+    "signature": "(self, logfile: pathlib.Path | str)"
+   },
+   "failSim": {
+    "kind": "property"
+   },
+   "file_cleanup": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "kill_all_ltspice": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "kill_all_spice": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "okSim": {
+    "kind": "property"
+   },
+   "run": {
+    "kind": "method",
+    "signature": "(self, netlist: str | pathlib.Path | spicelib.editor.base_editor.BaseEditor, *, wait_resource: bool = True, callback: collections.abc.Callable[..., typing.Any] | type[spicelib.sim.process_callback.ProcessCallback] | None = None, callback_args: tuple | dict | None = None, switches: list | None = None, timeout: float | None = None, run_filename: str | None = None, callback_on_error: bool = False, exe_log: bool = False) -> spicelib.sim.run_task.RunTask | None"
+   },
+   "run_now": {
+    "kind": "method",
+    "signature": "(self, netlist: str | pathlib.Path | spicelib.editor.base_editor.BaseEditor, *, switches=None, run_filename: str | None = None, timeout: float | None = None, exe_log: bool = False) -> tuple[pathlib.Path | None, pathlib.Path | None]"
+   },
+   "runno": {
+    "kind": "property"
+   },
+   "set_simulator": {
+    "kind": "method",
+    "signature": "(self, spice_tool: type[spicelib.sim.simulator.Simulator]) -> None"
+   },
+   "sim_info": {
+    "kind": "method",
+    "signature": "(self) -> dict"
+   },
+   "tasks": {
+    "kind": "method",
+    "signature": "(self, conditions: collections.abc.Callable[[spicelib.sim.run_task.RunTask], bool] | dict | None = None) -> collections.abc.Iterator[spicelib.sim.run_task.RunTask]"
+   },
+   "update_completed": {
+    "kind": "method",
+    "signature": "(self)"
+   },
+   "validate_callback_args": {
+    "kind": "method",
+    "signature": "(callback: collections.abc.Callable[..., typing.Any] | type[spicelib.sim.process_callback.ProcessCallback] | None, callback_args: tuple | dict | None) -> dict | None"
+   },
+   "wait_completion": {
+    "kind": "method",
+    "signature": "(self, timeout: float | None = None, abort_all_on_timeout: bool = False) -> bool"
+   }
+  },
+  "SpiceCircuit": {
+   "add_component": {
+    "kind": "method",
+    "signature": "(self, component: spicelib.editor.spice_components.SpiceComponent, **kwargs) -> None"
+   },
+   "add_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction: str) -> None"
+   },
+   "begin_update": {
+    "kind": "method",
+    "signature": "(self) -> spicelib.editor.updates.UpdatePermission"
+   },
+   "class_for_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction, cmd='')"
+   },
+   "clone": {
+    "kind": "method",
+    "signature": "(self, new_parent, **kwargs) -> 'SpiceCircuit'"
+   },
+   "editor": {
+    "kind": "property"
+   },
+   "end_update": {
+    "kind": "method",
+    "signature": "(self, name: str, value: str | float | int | complex | None, updates: spicelib.editor.updates.UpdateType)"
+   },
+   "find_library": {
+    "kind": "method",
+    "signature": "(self, library_name: str) -> str | None"
+   },
+   "find_subckt_in_included_libs": {
+    "kind": "method",
+    "signature": "(self, subcircuit_name: str) -> 'SpiceCircuit | None'"
+   },
+   "find_subckt_in_lib": {
+    "kind": "method",
+    "signature": "(library: str, subckt_name: str) -> 'SpiceCircuit | None'"
+   },
+   "get_all_nodes": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_all_parameter_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_component": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> 'SpiceComponent | SpiceCircuitInstance | SpiceCircuit'"
+   },
+   "get_component_attribute": {
+    "kind": "method",
+    "signature": "(self, reference: str, attribute: str) -> str | None"
+   },
+   "get_component_floatvalue": {
+    "kind": "method",
+    "signature": "(self, element: str) -> float"
+   },
+   "get_component_nodes": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> list[str]"
+   },
+   "get_component_parameters": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> dict"
+   },
+   "get_component_value": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> str"
+   },
+   "get_components": {
+    "kind": "method",
+    "signature": "(self, prefixes='*') -> list"
+   },
+   "get_parameter": {
+    "kind": "method",
+    "signature": "(self, param: str) -> str"
+   },
+   "get_subcircuit": {
+    "kind": "method",
+    "signature": "(self, instance_name: str) -> 'SpiceCircuit'"
+   },
+   "get_subcircuit_named": {
+    "kind": "method",
+    "signature": "(self, name: str) -> spicelib.editor.base_subcircuit.BaseSubCircuit | None"
+   },
+   "get_subcircuit_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "is_read_only": {
+    "kind": "method",
+    "signature": "(self) -> bool"
+   },
+   "modified_subcircuits": {
+    "kind": "method",
+    "signature": "(self) -> list['SpiceCircuit']"
+   },
+   "name": {
+    "kind": "method",
+    "signature": "(self) -> str"
+   },
+   "remove_Xinstruction": {
+    "kind": "method",
+    "signature": "(self, search_pattern: str) -> bool"
+   },
+   "remove_component": {
+    "kind": "method",
+    "signature": "(self, designator: str) -> None"
+   },
+   "remove_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction) -> bool"
+   },
+   "reset_netlist": {
+    "kind": "method",
+    "signature": "(self, **kwargs) -> bool"
+   },
+   "save_netlist": {
+    "kind": "method",
+    "signature": "(self, run_netlist_file: str | pathlib.Path | _io.StringIO) -> None"
+   },
+   "set_component_attribute": {
+    "kind": "method",
+    "signature": "(self, reference: str, attribute: str, value: str) -> None"
+   },
+   "set_component_parameters": {
+    "kind": "method",
+    "signature": "(self, reference: str, **kwargs) -> None"
+   },
+   "set_component_value": {
+    "kind": "method",
+    "signature": "(self, reference: str, value: str | float | int | complex) -> None"
+   },
+   "set_component_values": {
+    "kind": "method",
+    "signature": "(self, **kwargs)"
+   },
+   "set_element_model": {
+    "kind": "method",
+    "signature": "(self, reference: str, model: str) -> None"
+   },
+   "set_parameter": {
+    "kind": "method",
+    "signature": "(self, param: str, value: str | float | int | complex) -> None"
+   },
+   "set_parameters": {
+    "kind": "method",
+    "signature": "(self, **kwargs)"
+   },
+   "setname": {
+    "kind": "method",
+    "signature": "(self, new_name: str)"
+   },
+   "was_modified": {
+    "kind": "property"
+   },
+   "write_lines": {
+    "kind": "method",
+    "signature": "(self, stream: _io.StringIO) -> None"
+   }
+  },
+  "SpiceEditor": {
+   "add_component": {
+    "kind": "method",
+    "signature": "(self, component: spicelib.editor.spice_components.SpiceComponent, **kwargs) -> None"
+   },
+   "add_control_section": {
+    "kind": "method",
+    "signature": "(self, instruction: 'str') -> 'None'"
+   },
+   "add_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction: 'str') -> 'None'"
+   },
+   "add_instructions": {
+    "kind": "method",
+    "signature": "(self, *instructions) -> None"
+   },
+   "add_library_search_paths": {
+    "kind": "method",
+    "signature": "(cls, *paths) -> 'None'"
+   },
+   "begin_update": {
+    "kind": "method",
+    "signature": "(self) -> spicelib.editor.updates.UpdatePermission"
+   },
+   "circuit_file": {
+    "kind": "property"
+   },
+   "class_for_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction, cmd='')"
+   },
+   "clone": {
+    "kind": "method",
+    "signature": "(self, new_parent, **kwargs) -> 'SpiceCircuit'"
+   },
+   "custom_lib_paths": {
+    "kind": "attribute"
+   },
+   "editor": {
+    "kind": "property"
+   },
+   "end_update": {
+    "kind": "method",
+    "signature": "(self, name: str, value: str | float | int | complex | None, updates: spicelib.editor.updates.UpdateType)"
+   },
+   "find_library": {
+    "kind": "method",
+    "signature": "(self, library_name: str) -> str | None"
+   },
+   "find_subckt_in_included_libs": {
+    "kind": "method",
+    "signature": "(self, subcircuit_name: str) -> 'SpiceCircuit | None'"
+   },
+   "find_subckt_in_lib": {
+    "kind": "method",
+    "signature": "(library: str, subckt_name: str) -> 'SpiceCircuit | None'"
+   },
+   "get_all_nodes": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_all_parameter_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "get_component": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> 'SpiceComponent | SpiceCircuitInstance | SpiceCircuit'"
+   },
+   "get_component_attribute": {
+    "kind": "method",
+    "signature": "(self, reference: str, attribute: str) -> str | None"
+   },
+   "get_component_floatvalue": {
+    "kind": "method",
+    "signature": "(self, element: str) -> float"
+   },
+   "get_component_nodes": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> list[str]"
+   },
+   "get_component_parameters": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> dict"
+   },
+   "get_component_value": {
+    "kind": "method",
+    "signature": "(self, reference: str) -> str"
+   },
+   "get_components": {
+    "kind": "method",
+    "signature": "(self, prefixes='*') -> list"
+   },
+   "get_control_sections": {
+    "kind": "method",
+    "signature": "(self) -> 'list[str]'"
+   },
+   "get_parameter": {
+    "kind": "method",
+    "signature": "(self, param: str) -> str"
+   },
+   "get_subcircuit": {
+    "kind": "method",
+    "signature": "(self, instance_name: str) -> 'SpiceCircuit'"
+   },
+   "get_subcircuit_named": {
+    "kind": "method",
+    "signature": "(self, name: str) -> spicelib.editor.base_subcircuit.BaseSubCircuit | None"
+   },
+   "get_subcircuit_names": {
+    "kind": "method",
+    "signature": "(self) -> list[str]"
+   },
+   "is_read_only": {
+    "kind": "method",
+    "signature": "(self) -> bool"
+   },
+   "modified_subcircuits": {
+    "kind": "method",
+    "signature": "(self) -> list['SpiceCircuit']"
+   },
+   "name": {
+    "kind": "method",
+    "signature": "(self) -> str"
+   },
+   "prepare_for_simulator": {
+    "kind": "method",
+    "signature": "(cls, simulator: spicelib.sim.simulator.Simulator) -> None"
+   },
+   "remove_Xinstruction": {
+    "kind": "method",
+    "signature": "(self, search_pattern: 'str') -> 'bool'"
+   },
+   "remove_component": {
+    "kind": "method",
+    "signature": "(self, designator: str) -> None"
+   },
+   "remove_control_section": {
+    "kind": "method",
+    "signature": "(self, index: 'int' = 0) -> 'bool'"
+   },
+   "remove_instruction": {
+    "kind": "method",
+    "signature": "(self, instruction) -> 'bool'"
+   },
+   "reset_netlist": {
+    "kind": "method",
+    "signature": "(self, **kwargs) -> 'bool'"
+   },
+   "run": {
+    "kind": "method",
+    "signature": "(self, wait_resource: 'bool' = True, callback: 'CallbackType | None' = None, timeout: 'float | None' = None, run_filename: 'str | None' = None, simulator=None)"
+   },
+   "save_as": {
+    "kind": "method",
+    "signature": "(self, new_circuit_filepath: 'str | Path') -> 'None'"
+   },
+   "save_netlist": {
+    "kind": "method",
+    "signature": "(self, run_netlist_file: 'str | Path | io.StringIO') -> 'None'"
+   },
+   "set_component_attribute": {
+    "kind": "method",
+    "signature": "(self, reference: str, attribute: str, value: str) -> None"
+   },
+   "set_component_parameters": {
+    "kind": "method",
+    "signature": "(self, reference: str, **kwargs) -> None"
+   },
+   "set_component_value": {
+    "kind": "method",
+    "signature": "(self, reference: str, value: str | float | int | complex) -> None"
+   },
+   "set_component_values": {
+    "kind": "method",
+    "signature": "(self, **kwargs)"
+   },
+   "set_custom_library_paths": {
+    "kind": "method",
+    "signature": "(cls, *paths) -> None"
+   },
+   "set_element_model": {
+    "kind": "method",
+    "signature": "(self, reference: str, model: str) -> None"
+   },
+   "set_parameter": {
+    "kind": "method",
+    "signature": "(self, param: str, value: str | float | int | complex) -> None"
+   },
+   "set_parameters": {
+    "kind": "method",
+    "signature": "(self, **kwargs)"
+   },
+   "setname": {
+    "kind": "method",
+    "signature": "(self, new_name: str)"
+   },
+   "simulator_lib_paths": {
+    "kind": "attribute"
+   },
+   "was_modified": {
+    "kind": "property"
+   },
+   "write_lines": {
+    "kind": "method",
+    "signature": "(self, stream: _io.StringIO) -> None"
+   },
+   "write_netlist": {
+    "kind": "method",
+    "signature": "(self, run_netlist_file: str | pathlib.Path) -> None"
+   }
+  },
+  "Trace": {
+   "get_wave": {
+    "kind": "method",
+    "signature": "(self) -> numpy.ndarray"
+   }
+  }
+ },
+ "spicelib": "1.6.4"
+}

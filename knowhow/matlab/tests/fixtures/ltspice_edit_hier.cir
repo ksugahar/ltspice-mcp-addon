@@ -1,0 +1,15 @@
+* ltspice_edit_hier.cir - divider chain built from subcircuit instances
+V1 in 0 1
+XU1 in mid DIV
+XU2 mid out DIV
+RL out 0 1Meg
+XU3 in 0 LIBRC
+.param gain=2 rr=1k
+.lib ltspice_edit_lib.lib
+.subckt DIV a b
+R1 a b {rr}
+R2 b 0 1k
+.ends DIV
+.op
+.backanno
+.end

@@ -1,17 +1,79 @@
 {
   "schema": "ltspice-knowhow.matlab.spicelib-parity.v1",
-  "reference": {"spicelib": "1.6.4"},
-  "complete": false,
+  "reference": {
+    "spicelib": "1.6.4"
+  },
+  "complete": true,
   "families": [
-    {"python": "spicelib.raw.raw_read.RawRead", "matlab": "ltspice.RawRead", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.raw.raw_write.RawWrite", "matlab": "ltspice.RawWrite", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.raw.raw_write.Trace", "matlab": "ltspice.Trace", "backend": "native-matlab", "status": "covered"},
-    {"python": "spicelib.editor.spice_editor.SpiceEditor", "matlab": "ltspice.SpiceEditor", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.editor.spice_subcircuit.SpiceCircuit", "matlab": "ltspice.SpiceCircuit", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.editor.asc_editor.AscEditor", "matlab": "ltspice.AscEditor", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.sim.sim_runner.SimRunner", "matlab": "ltspice.SimRunner", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.sim.run_task.RunTask", "matlab": "ltspice.RunTask", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.simulators.ltspice_simulator.LTspice", "matlab": "ltspice.LTspice", "backend": "native-matlab", "status": "partial"},
-    {"python": "spicelib.log.ltsteps.LTSpiceLogReader", "matlab": "ltspice.LTSpiceLogReader", "backend": "native-matlab", "status": "partial"}
+    {
+      "python": "spicelib.raw.raw_read.RawRead",
+      "matlab": "ltspice.RawRead",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_raw.m"
+    },
+    {
+      "python": "spicelib.raw.raw_write.RawWrite",
+      "matlab": "ltspice.RawWrite",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_raw.m"
+    },
+    {
+      "python": "spicelib.raw.raw_write.Trace",
+      "matlab": "ltspice.Trace",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_raw.m"
+    },
+    {
+      "python": "spicelib.editor.spice_editor.SpiceEditor",
+      "matlab": "ltspice.SpiceEditor",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_spice_editor.m"
+    },
+    {
+      "python": "spicelib.editor.spice_subcircuit.SpiceCircuit",
+      "matlab": "ltspice.SpiceCircuit",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_spice_editor.m"
+    },
+    {
+      "python": "spicelib.editor.asc_editor.AscEditor",
+      "matlab": "ltspice.AscEditor",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_asc_editor.m"
+    },
+    {
+      "python": "spicelib.sim.sim_runner.SimRunner",
+      "matlab": "ltspice.SimRunner",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_simulation.m"
+    },
+    {
+      "python": "spicelib.sim.run_task.RunTask",
+      "matlab": "ltspice.RunTask",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_simulation.m"
+    },
+    {
+      "python": "spicelib.simulators.ltspice_simulator.LTspice",
+      "matlab": "ltspice.LTspice",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_spicelib_simulation.m"
+    },
+    {
+      "python": "spicelib.log.ltsteps.LTSpiceLogReader",
+      "matlab": "ltspice.LTSpiceLogReader",
+      "backend": "native-matlab",
+      "status": "covered",
+      "test": "knowhow/matlab/tests/test_ltspice_log_reader.m"
+    }
   ]
 }

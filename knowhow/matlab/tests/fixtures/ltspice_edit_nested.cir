@@ -1,0 +1,12 @@
+* ltspice_edit_nested.cir - an instance inside a subcircuit
+V1 a 0 1
+XA a 0 OUTER
+.subckt OUTER p q
+XB p q INNER
+.ends OUTER
+.subckt INNER p q
+R1 p q 1k
++ tc=0
+.ends INNER
+.op
+.end

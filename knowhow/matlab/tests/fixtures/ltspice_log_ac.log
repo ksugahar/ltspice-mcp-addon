@@ -1,0 +1,15 @@
+LTspice 26.1.1 for Windows
+Circuit: <folder>\one.cir
+solver = Normal
+tnom = 27
+temp = 27
+method = trap
+.OP point found by inspection.
+.OP point found by inspection.
+Total iterations: 0
+
+Files loaded:
+<folder>\one.cir
+
+g1k: V(out)=(-3.01030150952dB,-45.0000102435°) at 1000
+fc: mag(V(out))=0.70710678 AT 999.999643442
