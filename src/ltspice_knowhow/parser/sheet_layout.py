@@ -42,7 +42,10 @@ SWAP_PARTS = 10
 # Sheets up to this many parts that still cross are mended by moving the
 # parts on the crossing nets, wiring at most REPAIR_WIRINGS times.
 REPAIR_PARTS = 14
-REPAIR_WIRINGS = 40
+REPAIR_WIRINGS = 20
+# How many layouts are tried, and how long each is annealed: steps for each part.
+SEEDS = 6
+ANNEAL_STEPS = 600
 # The least room a tightened layout keeps between rows and columns.
 MIN_GAP = 16
 _ASCENT = 18
@@ -552,7 +555,7 @@ class _Placer:
         at: Dict[Tuple[int, int], int] = {c: i for i, c in enumerate(self.cell)}
         net_costs = {k: self._net_cost(k) for k in self.nets}
         part_costs = {k: self._part_cost(k) for k in range(n)}
-        steps = min(30000, 1500 * n)
+        steps = min(20 * ANNEAL_STEPS, ANNEAL_STEPS * n)
         for step in range(steps):
             heat = 2.5 * (0.004 ** (step / steps))
             i = rng.randrange(n)
@@ -816,21 +819,34 @@ class _Router:
         return cost
 
     def _reach(self, net: str, tree: Set[Point], goals: Set[Point]) -> Optional[List[Point]]:
-        # The cheapest way first; of equals, the one found first. A state is a
+        # The cheapest way first; of equals, the one found last, which is the
+        # nearest to the goal. A state is a
         # point and the way into it, numbered: ``where`` gives its point.
         heap: List[Tuple[int, int, int, int, int]] = []
         best: Dict[int, int] = {}
         back: Dict[int, int] = {}
         where: Dict[int, Point] = {}
         count = 0
-        # The way still to go is at least the distance to the goals' box.
+        # The way still to go is at least the distance to the goals' box, and
+        # the bends it takes to get there from the way one is going.
         left, right = min(g[0] for g in goals), max(g[0] for g in goals)
         top, bottom = min(g[1] for g in goals), max(g[1] for g in goals)
         x0, y0, x1, y1 = self.area
         used, blocked, kept, pin_net = self.used, self.blocked, self.kept, self.pin_net
 
-        def ahead(p: Point) -> int:
-            return (max(left - p[0], 0, p[0] - right) + max(top - p[1], 0, p[1] - bottom)) // GRID
+        def ahead(p: Point, way: int) -> int:
+            across = left - p[0] if p[0] < left else right - p[0] if p[0] > right else 0
+            down = top - p[1] if p[1] < top else bottom - p[1] if p[1] > bottom else 0
+            far = (abs(across) + abs(down)) // GRID
+            if way == _NO_WAY or not far:
+                return far
+            dx, dy = _GRID_STEPS[way]
+            if dx * across + dy * down <= 0:
+                # Square to the only way left takes one bend, going away two.
+                bends = 2 if across and down or dx * across + dy * down else 1
+            else:
+                bends = 1 if across and down else 0
+            return far + self.BEND * bends
 
         def look(point: Point) -> Tuple[bool, List[Tuple[int, int, int, int]]]:
             """Whether another net crosses at ``point``, and the steps open from
@@ -853,7 +869,7 @@ class _Router:
                     extra = 0
                 state = ((x << 24) + y) * 8 + way
                 where[state] = to
-                out.append((way, state, 1 + extra, ahead(to)))
+                out.append((way, state, 1 + extra, ahead(to, way)))
             return any(o != net for o in used.get(point, ())), out
 
         for start in sorted(tree):
@@ -861,9 +877,9 @@ class _Router:
                 continue  # joining at a crossing would join both nets
             state = ((start[0] << 24) + start[1]) * 8 + _NO_WAY
             where[state] = start
-            heapq.heappush(heap, (ahead(start), count, state, _NO_WAY, 0))
+            heapq.heappush(heap, (ahead(start, _NO_WAY), count, state, _NO_WAY, 0))
             best[state] = 0
-            count += 1
+            count -= 1
         # A point is left up to once per way into it, but what lies around it
         # does not change during one search: look once.
         around: Dict[Point, Tuple[bool, List[Tuple[int, int, int, int]]]] = {}
@@ -896,7 +912,7 @@ class _Router:
                     best[to] = total
                     back[to] = state
                     push(heap, (total + to_go, count, to, step, total))
-                    count += 1
+                    count -= 1
         return None
 
     def route(self, hopeless: Optional[Hopeless] = None) -> Optional[Dict[str, List[Set[Point]]]]:
@@ -1271,7 +1287,7 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
         return False
 
     drafts: List[_Draft] = []
-    for seed in range(8 if len(parts) <= 14 else 6 if len(parts) <= 40 else 2):
+    for seed in range(SEEDS if len(parts) <= 40 else 2):
         if seed >= 3 and best is not None and not best.labelled and not best.crossings:
             break
         draft = _draft(parts, seed, gap=48 + 16 * (seed % 3))
