@@ -75,10 +75,11 @@ def read_text(path: Path) -> str:
 
 
 def write_text(path: Path, content: str, fmt: str) -> None:
-    """Write output. ASC uses latin-1 (LTspice convention), others UTF-8."""
+    """Write output. ASC as LTspice reads it, others UTF-8."""
+    from ._shared import encode_asc_text
     path.parent.mkdir(parents=True, exist_ok=True)
     if fmt == 'asc':
-        path.write_text(content, encoding='latin-1', errors='replace')
+        path.write_bytes(encode_asc_text(content))
     else:
         path.write_text(content, encoding='utf-8')
 

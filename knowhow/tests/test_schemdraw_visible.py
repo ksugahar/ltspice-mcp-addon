@@ -84,3 +84,41 @@ def test_writing_the_script_needs_no_schemdraw() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def _shown(cards: str) -> str:
+    script = netlist_to_schemdraw(f"* t\n{cards}\n.end\n", "t")
+    return "\n".join(line for line in script.splitlines()
+                     if "elm.Annotate()" not in line and not line.lstrip().startswith("#"))
+
+
+WINDINGS = "V1 p 0 AC 1\nL1 p 0 1m\nL2 s 0 1m\nR1 s 0 1k"
+WARNING = "* WARNING: No pin definition for LTspice symbol unk: U1 is missing from this netlist"
+
+
+@pytest.mark.parametrize("card", [
+    "K1 L1 L2 .9", ".include load.inc", r'.inc "C:\new\lib\nmos.inc"', ".lib x.lib", WARNING])
+def test_what_no_wire_shows_is_written_and_read_back(card, tmp_path, monkeypatch) -> None:
+    pytest.importorskip("schemdraw")
+    monkeypatch.chdir(tmp_path)
+    plain, noted = _shown(WINDINGS), _shown(f"{WINDINGS}\n{card}")
+    assert noted != plain and "Not drawn:" in noted
+    assert ("\u2022" in noted) == card.startswith("K")
+    back = schemdraw_to_netlist(netlist_to_schemdraw(f"* t\n{WINDINGS}\n{card}\n.end\n", "t"), "t")
+    assert back.splitlines().count(card) == 1
+
+
+def test_a_gate_shows_its_function_and_real_pin_numbers() -> None:
+    drawn = {_shown(f"V1 a 0 1\nA1 a 0 0 0 0 {pins} 0 {kind}\nR1 b 0 1k")
+             for pins in ("b 0", "0 b") for kind in ("BUF", "SCHMITT")}
+    assert len(drawn) == 4
+
+
+def test_names_outside_ascii_and_dollar_signs_survive(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("schemdraw")
+    monkeypatch.chdir(tmp_path)
+    cards = ["V1 net\u03b1 0 1", "R1 net\u03b2 $G__a 10\u00b5", "R2 $G__a 0 1k"]
+    netlist = "* t\n" + "\n".join(cards) + "\n.end\n"
+    back = schemdraw_to_netlist(netlist_to_schemdraw(netlist, "t"), "t")
+    assert back.splitlines()[1:4] == cards
+    assert list(tmp_path.glob("t.*")), "the drawing was not saved"

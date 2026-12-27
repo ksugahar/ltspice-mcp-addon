@@ -104,11 +104,12 @@ def asc_to_netlist(asc_text: str, use_ltspice=None,
     """
     import tempfile
     from pathlib import Path as _Path
+    from ._shared import encode_asc_text
     from .parser.asc_parser import asc_to_netlist as _impl
 
     with tempfile.TemporaryDirectory() as folder:
         path = _Path(folder) / "schematic.asc"
-        path.write_text(asc_text, encoding="utf-8", newline="\n")
+        path.write_bytes(encode_asc_text(asc_text))
         dirs = [_Path(d) for d in asy_search_dirs] if asy_search_dirs else None
         return _impl(str(path), prefer_ltspice=use_ltspice, asy_search_dirs=dirs)
 

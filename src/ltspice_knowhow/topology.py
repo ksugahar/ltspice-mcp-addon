@@ -178,7 +178,9 @@ def _graph(netlist: str):
                 # A global net is also reached from inside subcircuits.
                 fixed = include or net.startswith('$g_')
                 nodes[net] = vertex(('net', net == '0', net if fixed else ''))
-            edge(index, nodes[net], 'pin' if symmetric else f'pin:{position}')
+            # A file can couple windings or read a current, which have a direction.
+            edge(index, nodes[net],
+                 'pin' if symmetric and not include else f'pin:{position}')
             pin_count += 1
 
     for name, _, _, controller, _ in devices:

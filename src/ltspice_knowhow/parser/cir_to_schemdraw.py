@@ -14,28 +14,24 @@ import sys
 from pathlib import Path
 from typing import List
 
-from .netlist_to_asc import NetlistParser
+from .asc_parser import _decode_directive
+from .netlist_to_asc import NetlistParser, _encode_directive, directive_keyword
+
+# Cards that act on the circuit but that no wire or box shows.
+_NOTED = {'.include', '.inc', '.lib', '.global', '.connect', '.alias',
+          '.if', '.elseif', '.else', '.endif', '.subckt'}
 
 
 def _sanitize_label(text: str) -> str:
-    """Sanitize text for use inside a Python single-quoted string literal.
+    """Escape text for a single-quoted Python string on one line."""
+    return text.replace('\\', '\\\\').replace("'", "\\'").replace('\n', '\\n')
 
-    - Escapes single quotes and backslashes
-    - Replaces non-ASCII (e.g. µ) with ASCII equivalents
-    - Truncates long values
-    """
-    # Replace common non-ASCII
-    text = text.replace('\xb5', 'u')  # µ → u
-    text = text.replace('\u00b5', 'u')
-    text = text.replace('\u03bc', 'u')  # Greek mu
-    text = text.replace('\u2126', 'Ohm')  # Ω
-    # Strip any remaining non-ASCII
-    text = text.encode('ascii', 'replace').decode('ascii')
-    # Escape backslashes and single quotes
-    text = text.replace('\\', '\\\\')
-    text = text.replace("'", "\\'")
-    return text
 
+def _hidden(text: str) -> str:
+    """Text for a hidden label; _parse side: schemdraw_to_cir._shown.
+
+    One line, and no $, which would start matplotlib's math text."""
+    return _sanitize_label(_encode_directive(text).replace('$', '\\d'))
 
 
 # =============================================================================
@@ -86,26 +82,37 @@ class CirToSchemdraw:
     def _generate(self, name: str) -> str:
         self.lines = []
         self._emit_header(name)
-        self.lines.extend(f'# {line.strip()}' for line in self._text.splitlines()
-                          if line.lstrip().startswith('* WARNING:'))
+        self._warnings = [line.strip() for line in self._text.splitlines()
+                          if line.lstrip().startswith('* WARNING:')]
+        self.lines.extend(f'# {line}' for line in self._warnings)
         self.lines.extend(self._laid_out())
         self._emit_footer(name)
         return '\n'.join(self.lines)
 
     def _laid_out(self) -> List[str]:
         """The circuit placed and wired as netlist_to_asc draws it."""
-        from .netlist_to_asc import NetlistToAsc, directive_keyword
+        from .netlist_to_asc import NetlistToAsc
         from .sheet_to_schemdraw import body
         # Own subcircuits are drawn as blocks, as netlist_to_sheet does.
         converter = NetlistToAsc(own_symbols={}, title_mode=self.parser.title_mode)
+        converter.generator.name_gates = True
         converter.convert_string(self._text)
         sheet = getattr(converter.generator, 'last_sheet', None)
         drawn = {part.name.casefold() for part in sheet[1]} if sheet else set()
+        numbers, coupled, notes = {}, set(), []
         missing = [c.name for c in converter.parser.components if c.name.casefold() not in drawn]
         for directive in converter.parser.directives:
             if not directive.text:
                 continue
             keyword = directive_keyword(directive.text)
+            if keyword in _NOTED or keyword[0] == 'k':
+                text = _decode_directive(directive.text) if directive.scoped else directive.text
+                notes.append(text.split('\n')[0])
+            if keyword[0] == 'k':
+                coupled.update(word.casefold() for word in directive.text.split()[1:-1])
+            elif keyword[0] == 'a':
+                numbers[keyword] = [i for i, node in enumerate(directive.text.split()[1:9], 1)
+                                    if node.casefold() not in ('0', 'gnd')]
             if not keyword.startswith('.') and keyword[0].upper() != 'K':
                 if keyword.casefold() not in drawn:
                     missing.append(keyword)
@@ -120,7 +127,7 @@ class CirToSchemdraw:
         first = sheet[2].parts[0]
         # The hidden texts stand on a part, so they widen no picture.
         self._hidden_at = _point(first.x, first.y)
-        return body(*sheet)
+        return body(*sheet, numbers, coupled, notes + [w[2:] for w in self._warnings])
 
     def _named_nodes(self) -> List[str]:
         """Node names in order of first use, ground left out."""
@@ -160,21 +167,25 @@ class CirToSchemdraw:
         # drawing remains best-effort, but schemdraw->cir can recover exact
         # multi-pin / behavioral / vendor component lines from this metadata.
         for comp in self.parser.components:
-            safe_line = _sanitize_label(comp.raw_line)
-            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('SPICELINE:{safe_line}', fontsize=0.1).color('#ffffff00'))")
+            safe_line = _hidden(comp.raw_line)
+            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('CARD:{safe_line}', fontsize=0.1).color('#ffffff00'))")
 
         # ディレクティブを不可視Labelとして埋め込む（schemdraw→.cir で復元可能）
         # 同時にコメントとしても残す（可読性のため）
         for directive in self.parser.directives:
-            safe_dir = _sanitize_label(directive.text)
-            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('{safe_dir}', fontsize=0.1).color('#ffffff00'))")
+            text = _decode_directive(directive.text) if directive.scoped else directive.text
+            safe_dir = _hidden(text)
+            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('DIRECTIVE:{safe_dir}', fontsize=0.1).color('#ffffff00'))")
             self.lines.append(f"    # SPICE: {safe_dir}")
+
+        for warning in self._warnings:
+            self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('REMARK:{_hidden(warning)}', fontsize=0.1).color('#ffffff00'))")
 
         # ノード名マッピングを埋め込む（schemdraw→.cir でラベル復元用）
         for node in self._named_nodes():
             if node.isdigit() or re.match(r'^[Nn]\d+$', node):
                 continue
-            safe_node = _sanitize_label(node)
+            safe_node = _hidden(node)
             self.lines.append(f"    d.add(elm.Annotate().at({self._hidden_at}).delta(0.01, 0.01).label('NODE:{safe_node}', fontsize=0.1).color('#ffffff00'))")
 
         # If the circuit ended up with no drawn elements (.asc had only
@@ -192,8 +203,8 @@ class CirToSchemdraw:
             f"    _saved = False",
             f"    for _ext in ('.pdf', '.svg'):",
             f"        try:",
-            f"            d.save(f'{safe_name}' + _ext)",
-            f"            print(f'Saved: {safe_name}' + _ext)",
+            f"            d.save('{safe_name}' + _ext)",
+            f"            print('Saved: {safe_name}' + _ext)",
             f"            _saved = True",
             f"            break",
             f"        except (ValueError, NotImplementedError):",

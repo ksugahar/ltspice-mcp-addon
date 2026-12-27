@@ -438,3 +438,10 @@ def test_a_current_controlled_part_is_tied_to_its_own_sensor(card):
     deck = "\n".join(sensors + users + model)
     assert _same(deck, "\n".join(users[::-1] + sensors[::-1] + model))[0]
     assert not _same(deck, "\n".join(sensors + swapped + model))[0]
+
+
+def test_beside_an_include_the_direction_of_a_part_counts():
+    deck = "V1 p 0 1\nL1 {} 1m\nL2 s 0 1m\nR1 s 0 1k"
+    one, other = deck.format("p 0"), deck.format("0 p")
+    assert _same(one, other)[0]
+    assert not _same(one + "\n.include wind.inc", other + "\n.include wind.inc")[0]

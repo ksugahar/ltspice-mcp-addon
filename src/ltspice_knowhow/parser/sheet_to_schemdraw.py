@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Dict, List, Sequence, Tuple
+from typing import Collection, Dict, List, Mapping, Sequence, Tuple
 
 from . import sheet_layout as sl
 
@@ -39,7 +39,8 @@ def _point(x: float, y: float) -> Tuple[float, float]:
 
 
 def _text(text: str) -> str:
-    return repr(text)
+    # A bare $ starts matplotlib's math text.
+    return repr(text.replace('$', r'\$'))
 
 
 def _labels(part: sl.Part, at: sl.Placed, loc: str, origin: Tuple[float, float],
@@ -68,10 +69,15 @@ def _labels(part: sl.Part, at: sl.Placed, loc: str, origin: Tuple[float, float],
     return ''.join(out)
 
 
-def body(kinds: Sequence[str], parts: Sequence[sl.Part], sheet: sl.Drawing) -> List[str]:
+def body(kinds: Sequence[str], parts: Sequence[sl.Part], sheet: sl.Drawing,
+         numbers: Mapping[str, Sequence[int]] = {}, coupled: Collection[str] = (),
+         notes: Sequence[str] = ()) -> List[str]:
     """The drawing's lines, indented for the ``with schemdraw.Drawing`` block.
 
-    ``kinds`` names each part's LTspice symbol (``res``, ``npn``, ...)."""
+    ``kinds`` names each part's LTspice symbol (``res``, ``npn``, ...).
+    ``numbers`` gives the pin numbers of a part (by name in lower case) with
+    unused pins, ``coupled`` the windings that get a dot at their first pin,
+    ``notes`` what the wires cannot show, written below the circuit."""
     out = ['    d.config(fontsize=11)']
     boxes = 0
     ends: Dict[Tuple[int, int], int] = {}
@@ -103,6 +109,9 @@ def body(kinds: Sequence[str], parts: Sequence[sl.Part], sheet: sl.Drawing) -> L
                     if cls in _WAVE.values() else '')
             out.append(f'    elm.{cls}{polar}.endpoints({a}, {b})'
                        + _labels(part, at, 'center', middle, theta) + plus)
+            if part.name.casefold() in coupled:
+                out[-1] += (".label('\u2022', loc='center', ofst=(-0.75, 0.3),"
+                            " halign='center', valign='center', fontsize=14)")
         elif kind in _THREE_PIN and len(pins) == 3 and at.turn in ('R0', 'M0'):
             cls, anchors = _THREE_PIN[kind]
             var = f'p{k}'
@@ -117,7 +126,7 @@ def body(kinds: Sequence[str], parts: Sequence[sl.Part], sheet: sl.Drawing) -> L
             if not boxes:
                 out[1:1] = _PIN_BOX
             boxes += 1
-            out += _box(k, part, at, pins)
+            out += _box(k, part, at, pins, numbers.get(part.name.casefold()))
     for a, b, c, e in sheet.wires:
         out.append(f'    elm.Line().at({_point(a, b)}).to({_point(c, e)})')
         touch((a, b))
@@ -137,6 +146,11 @@ def body(kinds: Sequence[str], parts: Sequence[sl.Part], sheet: sl.Drawing) -> L
         else:
             out.append(f'    elm.Label().theta(0).at({_point(x, y)}).label({_text(name)},'
                        " loc='center', ofst=(0.1, 0.05), halign='left', valign='bottom')")
+    if notes:
+        left, _top, _right, bottom = sheet.bounds
+        out.append(f'    elm.Label().theta(0).at({_point(left, bottom + 32)})'
+                   f".label({_text(chr(10).join(['Not drawn:', *('- ' + n for n in notes)]))},"
+                   " loc='center', ofst=(0, 0), halign='left', valign='top')")
     return out
 
 
@@ -151,7 +165,7 @@ _PIN_BOX = [
     '            super().__init__(**kwargs)',
     '            (x0, y0), (x1, y1) = corners',
     '            self.segments.append(Segment([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]))',
-    '            for n, (pin, edge, mark) in enumerate(pins, 1):',
+    '            for n, pin, edge, mark in pins:',
     '                if pin != edge:',
     '                    self.segments.append(Segment([edge, pin]))',
     '                self.segments.append(SegmentText(mark, str(n), fontsize=11))',
@@ -160,7 +174,8 @@ _PIN_BOX = [
 ]
 
 
-def _box(k: int, part: sl.Part, at: sl.Placed, pins: Sequence[Tuple[int, int]]) -> List[str]:
+def _box(k: int, part: sl.Part, at: sl.Placed, pins: Sequence[Tuple[int, int]],
+         numbers: Sequence[int] = None) -> List[str]:
     """A box over the symbol's body, a lead from its edge to each pin."""
     x0, y0, x1, y1 = sl._moved(sl._turned_box(part.shape.box, at.turn), at.x, at.y)
     x0, y0 = min([x0] + [p[0] for p in pins]), min([y0] + [p[1] for p in pins])
@@ -168,15 +183,16 @@ def _box(k: int, part: sl.Part, at: sl.Placed, pins: Sequence[Tuple[int, int]]) 
     if x1 - x0 < 32:
         x0, x1 = x0 - 16, x1 + 16
     if y1 - y0 < 32:
-        y0, y1 = y0 - 16, y1 + 16
+        y0, y1 = y0 - 8, y1 + 16  # the name stands close above
     leads = []
-    for x, y in pins:
+    numbers = numbers or range(1, len(pins) + 1)
+    for n, (x, y) in zip(numbers, pins):
         # The nearest edge; the pin's number just inside it.
         gaps = [(x - x0, (x0, y), (14, 0)), (x1 - x, (x1, y), (-14, 0)),
                 (y - y0, (x, y0), (0, 14)), (y1 - y, (x, y1), (0, -14))]
         _gap, edge, (dx, dy) = min(gaps, key=lambda g: abs(g[0]))
         edge = (min(max(edge[0], x0), x1), min(max(edge[1], y0), y1))
         mark = (edge[0] + dx, edge[1] + dy)
-        leads.append(f'({_point(x, y)}, {_point(*edge)}, {_point(*mark)})')
+        leads.append(f'({n}, {_point(x, y)}, {_point(*edge)}, {_point(*mark)})')
     return [f'    PinBox(({_point(x0, y0)}, {_point(x1, y1)}), [{", ".join(leads)}])'
-            f'.theta(0).at((0, 0))' + _labels(part, at, '1', _point(*pins[0]))]
+            f'.theta(0).at((0, 0))' + _labels(part, at, str(numbers[0]), _point(*pins[0]))]

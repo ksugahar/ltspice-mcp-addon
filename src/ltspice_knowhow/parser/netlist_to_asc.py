@@ -1718,6 +1718,8 @@ class AscGenerator:
         'modulator': ('modulate', 'modulate2'), 'ota': ('ota', 'MOTA', 'MOTA3', 'MOTA8'),
     }
 
+    name_gates = False
+
     def _a_device(self, text: str) -> Optional[Tuple[str, sheet_layout.Part, List[str]]]:
         """``(symbol, part, attribute lines)`` that draw an A line. Pins at
         node 0 are left open, which LTspice writes as node 0."""
@@ -1741,8 +1743,10 @@ class AscGenerator:
             attributes = [f'SYMATTR InstName {line[0]}']
             if extra:
                 attributes.append(f'SYMATTR Value {extra}')
+            # A plain box shows no gate symbol: the drawing names the function.
+            shown = f'{line[9]} {extra}'.strip() if self.name_gates else extra
             part = sheet_layout.Part(
-                shape, tuple(nodes[i] for i in sorted(nodes)), line[0], extra
+                shape, tuple(nodes[i] for i in sorted(nodes)), line[0], shown
             )
             return symbol, part, attributes
         return None
@@ -2419,13 +2423,9 @@ class NetlistToAsc:
         if output_path is None:
             output_path = input_path.rsplit('.', 1)[0] + '.asc'
 
-        # LTspice reads .asc as latin-1/cp1252, not UTF-8. Writing UTF-8
-        # corrupts characters like µ (0xB5 in latin-1) into the byte
-        # sequence 0xC2 0xB5 which LTspice interprets as `Âµ` — making
-        # `.tran 250µ` round-trip as `.tran 250Âµ` (interpreted as 250s
-        # instead of 250µs, a 10⁶× factor in the .raw time axis).
-        with open(output_path, 'w', encoding='latin-1', errors='replace') as f:
-            f.write(asc_content)
+        from .._shared import encode_asc_text
+        with open(output_path, 'wb') as f:
+            f.write(encode_asc_text(asc_content))
 
         print(f'ASC saved: {output_path}')
         print(f'  Components: {len(self.parser.components)}')
@@ -2441,8 +2441,9 @@ class NetlistToAsc:
         asc_content = self.generator.generate(self.layouter, self.parser)
 
         if output_path:
-            with open(output_path, 'w', encoding='utf-8') as f:
-                f.write(asc_content)
+            from .._shared import encode_asc_text
+            with open(output_path, 'wb') as f:
+                f.write(encode_asc_text(asc_content))
             print(f'ASC saved: {output_path}')
 
         return asc_content

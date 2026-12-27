@@ -106,6 +106,11 @@ def _get_anchor_pos(element, anchor_name):
         return None
 
 
+def _shown(text: str) -> str:
+    """The card in a hidden label (written by cir_to_schemdraw._hidden)."""
+    return re.sub(r'\\([\\nd])', lambda m: {'n': '\n', 'd': '$'}.get(m[1], m[1]), text)
+
+
 def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
     """要素のラベルからコンポーネント名と値を抽出する。
 
@@ -206,6 +211,8 @@ class SchemdrawToCir:
         self.raw_spice_lines: List[str] = []
         # SPICEディレクティブ
         self.directives: List[str] = []
+        self.exact_directives: List[str] = []
+        self.remarks: List[str] = []
         # タイトル
         self.title: str = ''
 
@@ -218,6 +225,8 @@ class SchemdrawToCir:
         self.spice_lines = []
         self.raw_spice_lines = []
         self.directives = []
+        self.exact_directives = []
+        self.remarks = []
         self.title = ''
 
     def _key(self, pt):
@@ -494,14 +503,20 @@ class SchemdrawToCir:
                 if not text:
                     continue
                 first = text[0]
-                if text.startswith('SPICELINE:'):
+                if text.startswith('CARD:'):
+                    self.raw_spice_lines.append(_shown(text[len('CARD:'):]))
+                elif text.startswith('DIRECTIVE:'):
+                    self.exact_directives.append(_shown(text[len('DIRECTIVE:'):]))
+                elif text.startswith('REMARK:'):
+                    self.remarks.append(_shown(text[len('REMARK:'):]))
+                elif text.startswith('SPICELINE:'):
                     self.raw_spice_lines.append(text[len('SPICELINE:'):])
                 elif (first == '.' or
                       first.upper() == 'K' and len(text.split()) >= 4 or
                       first.upper() == 'A' and len(text.split()) >= 10):
                     self.directives.append(text)
                 elif text.startswith('NODE:'):
-                    node_names_found.append(text[5:])
+                    node_names_found.append(_shown(text[5:]))
 
         # ノード名の復元: numeric ノード → named ノード
         # spice_lines 中のノード番号を、発見順に名前付きノードに置換
@@ -581,6 +596,7 @@ class SchemdrawToCir:
         """SPICEネットリスト文字列を生成"""
         lines = []
         lines.append(f"* {self.title}")
+        lines.extend(self.remarks)
         lines.extend(self.raw_spice_lines if self.raw_spice_lines else self.spice_lines)
         for d in self.directives:
             # NetlistParser packs multi-line directives (e.g. .subckt ... .ends
@@ -591,9 +607,12 @@ class SchemdrawToCir:
             # so each internal component reappears on its own SPICE line and
             # any downstream tooling (lint, count-based round-trip checks)
             # sees the .subckt body as the multi-line block it really is.
-            d_restored = d.replace('\\n', '\n')
+            # A single-line card may hold a path such as C:\\new.
+            d_restored = d.replace('\\n', '\n') if d.lower().startswith('.subckt') else d
             lines.append(d_restored)
-        if not any(d.lower().startswith('.end') for d in self.directives):
+        lines.extend(self.exact_directives)
+        if not any(d.lower().split()[:1] == ['.end']
+                   for d in self.directives + self.exact_directives):
             lines.append('.end')
         return '\n'.join(lines)
 

@@ -182,3 +182,22 @@ def test_decode_utf16_with_bom_and_utf8():
                             ).startswith("R1 a b 1k")
     # bare 0xB5 (cp1252 µ) must not raise
     assert "\xb5" in decode_asc_bytes(b"C1 a 0 10\xb5\n")
+
+
+@pytest.mark.parametrize("name", ["n\u00e9", "net\u03b1", "\u5165\u529b"])
+def test_sheet_files_keep_every_character(name, tmp_path):
+    from ltspice_knowhow import cli
+    source, sheet, back = (tmp_path / n for n in ("a.cir", "a.asc", "b.cir"))
+    source.write_text(f"* t\nV1 {name} 0 1\nR1 {name} out 10\u00b5\nR2 out 0 1k\n.end\n", encoding="utf-8")
+    assert not cli.main(["--no-ltspice", str(source), "-o", str(sheet)])
+    assert not sheet.read_bytes().startswith((b"\xff\xfe", b"\xef\xbb\xbf"))
+    assert not cli.main(["--no-ltspice", str(sheet), "-o", str(back)])
+    assert f"R1 {name} out 10\u00b5" in back.read_text(encoding="utf-8")
+
+
+@ltspice
+@pytest.mark.parametrize("name", ["n\u00e9", "\u5165\u529b"])
+def test_ltspice_reads_the_characters_we_hand_over(name):
+    from ltspice_knowhow.conversion import asc_to_netlist, netlist_to_asc
+    sheet = netlist_to_asc(f"* t\nV1 {name} 0 1\nR1 {name} 0 10\u00b5\n.end\n")
+    assert f"R1 {name} 0 10\u00b5" in asc_to_netlist(sheet, use_ltspice=True)

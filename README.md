@@ -46,7 +46,9 @@ when LTspice is installed and a pure-Python reader otherwise
 (`--use-ltspice` / `--no-ltspice` choose). Vendor symbols are found through
 `--asy-dir` or `LTSPICE_ASY_SEARCH_PATH`. Schemdraw needs the `schemdraw`
 extra. A generated Schemdraw script, when run (also by `ltspice-convert`
-on it), saves its drawing as a PDF in the working folder. Over MCP the tool
+on it), saves its drawing as a PDF in the working folder. What wires cannot
+show (couplings, included files, subcircuit definitions, warnings) is listed
+below the circuit as "Not drawn". Over MCP the tool
 writes no files: the converted text is in the reply.
 
 ## MATLAB and Simulink
