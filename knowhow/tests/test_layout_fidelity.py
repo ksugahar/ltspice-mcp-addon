@@ -117,3 +117,25 @@ def test_unsupported_topology_is_inconclusive():
     result = ops.circuit_compare_topology(deck("B1 a 0 V=V(b)"), deck("B1 a 0 V=V(c)"))
     assert not result["equivalent"]
     assert "B1" in result["detail"]["reason"]
+
+
+@pytest.mark.parametrize(("symbol", "pins"), [
+    ("f", ((0, 0), (0, 80))),
+    ("h", ((0, 16), (0, 96))),
+    ("bi", ((0, 0), (0, 80))),
+    ("bi2", ((0, 80), (0, 0))),
+    ("nigbt", ((48, 0), (0, 80), (48, 96))),
+])
+def test_built_in_pins_match_the_ltspice_26_symbols(symbol, pins):
+    from ltspice_knowhow.parser.asc_parser import TERMINAL_OFFSETS, TERMINAL_OFFSETS_3
+
+    table = TERMINAL_OFFSETS_3 if len(pins) == 3 else TERMINAL_OFFSETS
+    assert tuple(tuple(p) for p in table[symbol]["R0"]) == pins
+
+
+def test_a_current_controlled_source_keeps_the_readable_sheet():
+    asc = ops.circuit_netlist_to_asc("* t\nV1 a 0 1\nR1 a 0 1\nF1 c 0 V1 2\nR2 c 0 1\n.end\n")
+    x, y = next(tuple(map(int, l.split()[2:4])) for l in asc.splitlines() if l.startswith("SYMBOL f "))
+    ends = {tuple(map(int, w)) for l in asc.splitlines() if l.startswith("WIRE ")
+            for w in (l.split()[1:3], l.split()[3:5])}
+    assert (x, y) in ends and (x, y + 80) in ends

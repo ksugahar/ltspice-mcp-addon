@@ -421,11 +421,11 @@ TERMINAL_OFFSETS = {
     'e2':       _2T_VOLTAGE,
     'g':        _2T_G,          # VCCS (pin order reversed vs voltage)
     'g2':       _2T_G,
-    'f':        _2T_VOLTAGE,    # CCCS
+    'f':        _2T_CURRENT,    # CCCS
     'h':        _2T_VOLTAGE,    # CCVS
     'bv':       _2T_VOLTAGE,    # Behavioral voltage
     'bi':       _2T_CURRENT,    # Behavioral current
-    'bi2':      _2T_CURRENT,
+    'bi2':      _make_offsets(((0, 80), (0, 0))),  # pins reversed vs bi
 
     # クリスタル (2端子)
     'xtal':     _2T_CAP,
@@ -463,7 +463,7 @@ TERMINAL_OFFSETS_3 = {
     'pmos':  _3T_PMOS,
     'njf':   _3T_NJF,
     'pjf':   _3T_PJF,
-    'nigbt': _3T_NPN,
+    'nigbt': _3T_NMOS,
     'opamp': _3T_OPAMP,   # 3-pin opamp (opamp.sub)
 }
 
