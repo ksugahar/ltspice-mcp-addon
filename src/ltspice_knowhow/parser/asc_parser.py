@@ -989,6 +989,18 @@ class NetlistExtractor:
         # Step 1: ワイヤで接続された座標をグループ化（同一ネット）
         net_groups = self._build_net_groups()
 
+        # Notes a caller must see: they go into the netlist as comments,
+        # because Python warnings do not reach a tool's caller.
+        self.notes = []
+        for group in net_groups:
+            labels = {}
+            for flag in self.asc.flags:
+                if (flag.x, flag.y) in group:
+                    labels.setdefault(flag.name.casefold(), flag.name)
+            if len(labels) > 1:
+                self.notes.append('one net carries several labels, and LTspice may keep another one: '
+                                  + ', '.join(labels.values()))
+
         # Step 2: FLAGからノード名を割り当て
         self._assign_flag_names(net_groups)
 
@@ -1043,6 +1055,8 @@ class NetlistExtractor:
                 lines.extend(f'{stem}[{index}] {body}' for index in range(start, end + step, step))
             else:
                 lines.append(spice_line)
+
+        lines[1:1] = [f'* WARNING: {" ".join(note.split())}' for note in self.notes]
 
         # Step 5: ディレクティブ (Improvement B & E)
         # TEXT directives in .asc use literal \n as line separator.
@@ -1232,8 +1246,9 @@ class NetlistExtractor:
         if not terms:
             import warnings
 
-            warnings.warn(f'No pin definition for LTspice symbol {sym.symbol_path or sym.symbol_type}',
-                          stacklevel=2)
+            note = f'No pin definition for LTspice symbol {sym.symbol_path or sym.symbol_type}'
+            warnings.warn(note, stacklevel=2)
+            self.notes.append(f'{note}: {sym.inst_name or "?"} is missing from this netlist')
             return None
 
         path = sym.symbol_path or sym.symbol_type

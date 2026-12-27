@@ -108,3 +108,39 @@ SYMATTR Prefix X
 SYMATTR Value cell
 """
     assert "X1 input 0 cell" in _read(body)
+
+
+def test_a_dropped_part_and_a_doubly_named_net_are_reported_in_the_output():
+    import warnings
+
+    from ltspice_knowhow.ops import circuit_asc_to_netlist, circuit_check_circuit
+
+    sheet = """Version 4
+SHEET 1 880 680
+FLAG 16 16 first
+FLAG 16 16 second
+FLAG 16 96 0
+SYMBOL res 0 0 R0
+SYMATTR InstName R1
+SYMATTR Value 1k
+SYMBOL no_such_part 200 0 R0
+SYMATTR InstName U7
+"""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        netlist = circuit_asc_to_netlist(sheet)
+        checked = circuit_check_circuit(sheet, "asc")
+    notes = [line for line in netlist.splitlines() if line.startswith("* WARNING: ")]
+    assert any("U7" in note and "missing" in note for note in notes)
+    assert any("first, second" in note for note in notes)
+    assert not checked["ok"]
+    assert any("U7" in warning and "missing" in warning for warning in checked["warnings"])
+    assert any("first, second" in warning for warning in checked["warnings"])
+
+
+def test_node_references_are_not_reported_as_undefined_parameters():
+    from ltspice_knowhow.ops import circuit_check_circuit
+
+    deck = "* t\nV1 a 0 1\n.param Gain=2\nE1 b 0 VALUE={gain*V(a,0)+I(V1)+missing}\nR1 b 0 1k\n.end\n"
+    found = [w for w in circuit_check_circuit(deck)["warnings"] if "without .param" in w]
+    assert len(found) == 1 and found[0].endswith(": missing")

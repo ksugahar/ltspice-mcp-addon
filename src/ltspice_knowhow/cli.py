@@ -510,10 +510,12 @@ def static_checks(netlist: str) -> List[str]:
             # ".param A=1 B=2" -> A, B
             for assign in m.group(1).split():
                 if '=' in assign:
-                    defined_params.add(assign.split('=', 1)[0].strip())
+                    defined_params.add(assign.split('=', 1)[0].strip().lower())
     referenced_params = set()
     for line in top:
         for ref in _REF_RE.findall(line):
+            # V(node) and I(device) name no parameter.
+            ref = re.sub(r'\b[vi][a-z]?\s*\([^()]*\)', ' ', ref, flags=re.I)
             # Pull out identifiers from `{A+B*2-C}`
             for tok in re.findall(r'[A-Za-z_][A-Za-z0-9_]*', ref):
                 # Filter out function names + numeric units
@@ -523,7 +525,7 @@ def static_checks(netlist: str) -> List[str]:
                                     'k', 'm', 'meg', 'g', 'u', 'n', 'p', 'f'):
                     continue
                 referenced_params.add(tok)
-    undefined_params = referenced_params - defined_params
+    undefined_params = {tok for tok in referenced_params if tok.lower() not in defined_params}
     if undefined_params:
         warnings.append(
             f'parameter(s) referenced without .param definition: '
@@ -637,6 +639,8 @@ def check_text(src_text: str, src_fmt: str,
             src_text, use_ltspice=use_ltspice, asy_search_dirs=asy_search_dirs)
         n1 = _count_components(nl1)
         info.append(f'asc -> netlist: {n1} components extracted')
+        warn.extend(line[len('* WARNING: '):] for line in nl1.splitlines()
+                    if line.startswith('* WARNING: '))
         # Probe each SYMBOL for .asy availability — but only flag those
         # that would actually need it. Standard symbols (res/cap/ind/
         # voltage/diode/Q/M/J/...) have hardcoded pin offsets in
