@@ -43,6 +43,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import traceback
@@ -913,37 +914,65 @@ def cmd_info(args) -> int:
 # main()
 # =============================================================================
 
-def _free_backup(path: Path) -> Path:
-    """``x.asc.bak``, or ``x.asc.bak2`` and so on: no backup is overwritten."""
-    backup, n = path.with_name(path.name + '.bak'), 2
-    while backup.exists():
-        backup, n = path.with_name(f'{path.name}.bak{n}'), n + 1
-    return backup
+def _reserve_backup(path: Path) -> Path:
+    """An empty new ``x.asc.bak``, or ``x.asc.bak2`` and so on: no backup is overwritten."""
+    n = 1
+    while True:
+        backup = path.with_name(f"{path.name}.bak{n if n > 1 else ''}")
+        try:
+            backup.touch(exist_ok=False)
+            return backup
+        except FileExistsError:
+            n += 1
 
 
 def _replace_keeping_backup(path: Path, old: bytes, new: bytes) -> Path:
-    """Write ``new`` to ``path`` whole or not at all, after saving ``old``."""
-    backup = _free_backup(path)
-    with open(backup, 'xb') as f:
-        f.write(old)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix='.tmp')
+    """Put ``new`` at ``path``. The file itself becomes the backup, with its
+    dates, attributes and whatever another program wrote to it meanwhile."""
+    if path.is_symlink() or path.stat().st_nlink > 1:
+        raise OSError('it is a link, or has a second name: repair the file it stands for, or a copy')
+    if not os.access(path, os.W_OK):
+        raise OSError('it is read-only')
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='ltspice-', suffix='.tmp')
+    backup, moved = None, False
     try:
         with os.fdopen(fd, 'wb') as f:
             f.write(new)
         shutil.copymode(path, name)
-        if path.read_bytes() != old:
+        backup = _reserve_backup(path)
+        os.replace(path, backup)
+        moved = True
+        if backup.read_bytes() != old:
             raise OSError('the file changed while it was being repaired')
-        os.replace(name, path)
+        if path.exists():
+            raise OSError(f'another program wrote it again, the original is in {backup.name}')
+        os.rename(name, path)
     except BaseException:
         os.unlink(name)
-        backup.unlink()
+        if backup and not moved:
+            backup.unlink()
+        elif moved and not path.exists():
+            try:
+                os.rename(backup, path)
+            except OSError as exc:
+                raise OSError(f'{exc}. The original is in {backup.name}') from exc
         raise
     return backup
 
 
+def _sheets_under(folder: Path) -> List[Path]:
+    """The .asc files under a folder, not beyond a link or a junction."""
+    found = []
+    for top, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if getattr(os.lstat(os.path.join(top, d)), 'st_reparse_tag', 0)
+                   != getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)]
+        found += [Path(top, name) for name in names if name.lower().endswith('.asc')]
+    return sorted(path for path in found if path.is_file())
+
+
 def cmd_fix_encoding(args) -> int:
     """Save sheets in an encoding LTspice reads. A folder means every .asc
-    file under it. Exit 1 when a file failed or, with --dry-run, needs it."""
+    file under it. Exit 1 when a file could not be repaired or, with --dry-run, needs it."""
     from ._shared import repair_sheet_bytes
     for stream in (sys.stdout, sys.stderr):
         # A file name the console cannot show must not stop a folder half done.
@@ -954,9 +983,8 @@ def cmd_fix_encoding(args) -> int:
     for name in args.inputs:
         path = Path(name)
         if path.is_dir():
-            for found in sorted(path.rglob('*')):
-                if found.suffix.lower() == '.asc' and found.is_file():
-                    sheets.setdefault(found, False)
+            for found in _sheets_under(path):
+                sheets.setdefault(found, False)
         elif path.suffix.lower() == '.asc' and path.is_file():
             sheets[path] = True
         else:

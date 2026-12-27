@@ -336,6 +336,9 @@ def test_a_card_on_a_wire_is_not_a_piece_of_another() -> None:
 
 @pytest.mark.parametrize("part, labels, cards", [
     ("Diode", ["BAT54", "D2"], ["D2 1 0 BAT54"]), ("Diode", ["D2", "BAT54"], ["D2 1 0 BAT54"]),
+    ("Diode", ["load", "D4148"], ["Dload 1 0 D4148"]), ("Diode", ["DFAST", "D3"], ["D3 1 0 DFAST"]),
+    ("Diode", ["D3", "DFAST"], ["D3 1 0 DFAST"]),
+    ("Diode", ["BAT54", "D-2"], ["D-2 1 0 BAT54"]), ("Diode", ["D1N4148", "D_ab1"], ["D_ab1 1 0 D1N4148"]),
     ("Resistor", ["100", "tc={abs(-0.1)}", "R2"], ["R2 1 0 100 tc={abs(-0.1)}"]),
     ("Resistor", ["100", "tc={abs(-0.1)}"], ["R1 1 0 100 tc={abs(-0.1)}"]),
     ("SourceV", ["5", "PULSE(0 1 0 1n 1n 1m 2m)", "V7"], ["V7 0 1 5 PULSE(0 1 0 1n 1n 1m 2m)"]),

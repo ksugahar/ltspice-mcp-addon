@@ -65,8 +65,16 @@ ltspice-convert --fix-encoding --dry-run folder/
 ltspice-convert --fix-encoding folder/
 ```
 
-The first only reports. The second changes the encoding, not the text, and
-keeps each original as `name.asc.bak`.
+The first only reports. The second changes the encoding, not the text. Each
+original file is renamed to `name.asc.bak`, or `.bak2` and so on when that
+exists. A folder includes its subfolders, but not what links and junctions in
+it point to.
+
+A sheet counts as UTF-8 when all of it is valid UTF-8. 8-bit text that is
+neither that nor Latin-1, such as Shift-JIS, is reported and left as it is: save
+it as UTF-8 and run the command again. A few half-width kana in Shift-JIS
+can look like Latin-1 or UTF-8, so check the text of such sheets.
+Read-only files and links are also reported and left as they are.
 
 ## MATLAB and Simulink
 

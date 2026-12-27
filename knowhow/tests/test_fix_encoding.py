@@ -38,7 +38,11 @@ READ = {
     "ascii": SHEET.format(value="10u", note="n").encode("ascii"),
     "latin-1": SHEET.format(value="10µ", note="n").encode("latin-1"),
     "utf-16": SHEET.format(value="10µ", note="出力").encode("utf-16-le"),
+}
+UNCLEAR = {
     "shift-jis": SHEET.format(value="10u", note="出力").encode("cp932"),
+    "utf-8 cut": SHEET.format(value="10µ", note="n").encode("utf-8") + b"\xe3\x81",
+    "utf-8 and latin-1": SHEET.format(value="10µ", note="n").encode("utf-8") + b"\xb5",
 }
 
 
@@ -72,6 +76,82 @@ def test_a_sheet_ltspice_reads_is_left_alone(name, tmp_path, capsys) -> None:
     assert "1 .asc file(s), 0 found to fix, 0 failed" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("name", UNCLEAR)
+def test_text_of_an_unclear_encoding_is_reported_and_left(name, tmp_path, capsys) -> None:
+    path = tmp_path / "a.asc"
+    path.write_bytes(UNCLEAR[name])
+    for extra in (["--dry-run"], []):
+        assert cli.main(["--fix-encoding", *extra, str(tmp_path)]) == 1
+        said = capsys.readouterr()
+        assert "cannot be told" in said.err and "1 failed" in said.out
+    assert path.read_bytes() == UNCLEAR[name] and os.listdir(tmp_path) == ["a.asc"]
+
+
+def test_a_text_that_only_begins_like_a_sheet_is_left(tmp_path) -> None:
+    path = tmp_path / "not.asc"
+    path.write_bytes("Version history: café\n".encode("utf-8"))
+    assert cli.main(["--fix-encoding", str(tmp_path)]) == 0
+    assert cli.main(["--fix-encoding", "--dry-run", str(path)]) == 1
+    assert os.listdir(tmp_path) == ["not.asc"] and path.read_bytes().endswith("é\n".encode("utf-8"))
+
+
+def test_the_backup_is_the_original_file_itself(tmp_path) -> None:
+    path = tmp_path / "a.asc"
+    path.write_bytes(BROKEN["utf-8"])
+    os.utime(path, (10 ** 9, 10 ** 9))
+    before = path.stat().st_ino
+    assert cli.main(["--fix-encoding", str(path)]) == 0
+    kept = tmp_path / "a.asc.bak"
+    assert kept.stat().st_ino == before and kept.stat().st_mtime == 10 ** 9
+
+
+@pytest.mark.parametrize("when", ["before the move", "after the move"])
+def test_what_another_program_writes_meanwhile_is_kept(when, tmp_path, monkeypatch) -> None:
+    path, real = tmp_path / "a.asc", os.replace
+    path.write_bytes(BROKEN["utf-8"])
+
+    def busy(src, dst):
+        if when == "before the move":
+            path.write_bytes(b"new edit")
+        real(src, dst)
+        if when == "after the move":
+            path.write_bytes(b"new edit")
+    monkeypatch.setattr(cli.os, "replace", busy)
+    assert cli.main(["--fix-encoding", str(path)]) == 1
+    assert path.read_bytes() == b"new edit"
+    names = sorted(os.listdir(tmp_path))
+    assert names == (["a.asc"] if when == "before the move" else ["a.asc", "a.asc.bak"])
+    if len(names) > 1:
+        assert (tmp_path / "a.asc.bak").read_bytes() == BROKEN["utf-8"]
+
+
+def test_links_and_read_only_files_are_reported_and_left(tmp_path, capsys) -> None:
+    path, second = tmp_path / "a.asc", tmp_path / "b.asc"
+    path.write_bytes(BROKEN["utf-8"])
+    os.link(path, second)
+    assert cli.main(["--fix-encoding", str(path)]) == 1
+    assert "second name" in capsys.readouterr().err
+    second.unlink()
+    path.chmod(0o444)
+    if not os.access(path, os.W_OK):
+        assert cli.main(["--fix-encoding", str(path)]) == 1
+        assert "read-only" in capsys.readouterr().err
+    path.chmod(0o644)
+    assert path.read_bytes() == BROKEN["utf-8"] and os.listdir(tmp_path) == ["a.asc"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="junctions are a Windows feature")
+def test_a_junction_in_a_folder_is_not_followed(tmp_path) -> None:
+    (tmp_path / "scan").mkdir()
+    (tmp_path / "other").mkdir()
+    out = tmp_path / "other" / "out.asc"
+    out.write_bytes(BROKEN["utf-8"])
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "scan" / "link"), str(out.parent)],
+                   check=True, capture_output=True)
+    assert cli.main(["--fix-encoding", str(tmp_path / "scan")]) == 0
+    assert out.read_bytes() == BROKEN["utf-8"]
+
+
 def test_a_folder_is_repaired_and_every_original_kept(tmp_path, capsys) -> None:
     (tmp_path / "sub").mkdir()
     raw = BROKEN["utf-8 Japanese"]
@@ -99,13 +179,20 @@ def test_a_named_file_that_is_no_clean_sheet_is_an_error_and_unchanged(raw, tmp_
     assert path.read_bytes() == raw and os.listdir(tmp_path) == ["a.asc"]
 
 
-def test_a_failed_write_leaves_the_sheet_and_no_leftovers(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("step", ["os.replace", "shutil.copymode", "os.rename"])
+def test_a_failed_write_leaves_the_sheet_and_no_leftovers(step, tmp_path, monkeypatch) -> None:
     path = tmp_path / "a.asc"
     path.write_bytes(BROKEN["utf-8"])
 
-    def refuse(*_):
-        raise PermissionError("in use")
-    monkeypatch.setattr(cli.os, "replace", refuse)
+    module, name = step.split(".")
+    real, calls = getattr(getattr(cli, module), name), []
+
+    def refuse_once(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise PermissionError("in use")
+        return real(*args)
+    monkeypatch.setattr(getattr(cli, module), name, refuse_once)
     assert cli.main(["--fix-encoding", str(path)]) == 1
     assert path.read_bytes() == BROKEN["utf-8"] and os.listdir(tmp_path) == ["a.asc"]
 

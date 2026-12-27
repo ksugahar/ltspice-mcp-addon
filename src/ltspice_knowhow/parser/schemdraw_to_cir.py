@@ -193,9 +193,9 @@ def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
         texts = [text for text in texts if text not in ('+', '-', '\u2212', '\u2013', '\u2022')]
         named = [text for text in texts
                  if prefix and re.match(prefix + r'[^\s=(){},]*$', text, re.IGNORECASE)]
-        # A later text such as R2 is the name; one without a number may be a model.
-        numbered = [text for text in named if text[-1].isdigit()]
-        if texts and not texts[0].upper().startswith(prefix or ' ') and numbered:
+        # A later text such as R2 is the name; D4148 or DFAST may be a model.
+        numbered = [text for text in named if text[-1].isdigit() and not re.search(r'\d{4}', text)]
+        if numbered and texts[0] not in numbered:
             named = numbered
         elif len(texts) < 2 or not _value_first(texts, prefix):
             named = []

@@ -51,12 +51,17 @@ def decode_sheet(raw: bytes) -> str:
         "it sees other characters in names and values such as 10\u00b5\n")
 
 
+# Control codes of Latin-1, or a character in UTF-8: no Latin-1 sheet has them.
+_NOT_LATIN1 = re.compile(rb"[\x80-\x9f]|[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}")
+
+
 def repair_sheet_bytes(raw: bytes) -> tuple[str, bytes]:
     """Why LTspice misreads an .asc file, and the bytes it reads as meant.
 
     The reason is empty, and the bytes are the same, for a sheet LTspice reads.
     Only the encoding changes: every character and line ending stays. Raises
-    ValueError for a file that is not a sheet or does not decode cleanly."""
+    ValueError for a file that is not a sheet, does not decode cleanly or is
+    8-bit text whose encoding cannot be told."""
     if raw[:3] == b"\xef\xbb\xbf":
         reason, codec, body = "UTF-8 with a byte order mark: LTspice does not open it", "utf-8", raw[3:]
     elif raw[:2] == b"\xff\xfe":
@@ -79,8 +84,11 @@ def repair_sheet_bytes(raw: bytes) -> tuple[str, bytes]:
         text = body.decode(codec)
     except UnicodeDecodeError as exc:
         raise ValueError(f"damaged {codec} text at byte {exc.start}") from exc
-    if not text[:8].lower().startswith("version "):
-        raise ValueError("not an LTspice sheet: it does not start with a Version line")
+    if not re.match(r"version\s+\d[\d.]*\s*\n\s*sheet\s", text, re.IGNORECASE):
+        raise ValueError("not an LTspice sheet: it does not start with a Version and a SHEET line")
+    if codec == "latin-1" and _NOT_LATIN1.search(raw):
+        raise ValueError("8-bit text in an encoding that cannot be told, such as Shift-JIS or damaged UTF-8: "
+                         "LTspice reads it as Latin-1. Save it as UTF-8 and run this again")
     if not reason:
         return "", raw
     fixed = encode_asc_text(text)
