@@ -1,48 +1,12 @@
-"""Node-rename-invariant topology (connectivity) signatures for SPICE
-netlists.
-
-Why this exists
----------------
-The round-trip metrics this package historically reported -- *component
-count* and *GND-pin position* -- are necessary but not sufficient.  A
-circuit can keep every component and every ground connection yet have
-its internal wiring scrambled: a multi-pin vendor symbol whose ``.asy``
-is not on the search path comes back from ``.asc -> .cir -> .asc`` with
-a different (often inflated) pin list.  Count says "100 % clean"; the
-circuit is silently rewired.
-
-``topology_signature`` collapses a netlist to a hash that depends only
-on *how things are connected*, not on what the nodes are named.  Two
-netlists with equal signatures are the same circuit up to node
-renaming; unequal signatures mean the connectivity genuinely changed.
-
-How it works
-------------
-We run Weisfeiler-Leman (1-WL) colour refinement on the bipartite
-component<->node incidence graph:
-
-* Ground (``0`` / ``gnd``) is anchored to a fixed colour -- it must not
-  be relabelled, because "connected to ground" is not the same as
-  "connected to some internal node".
-* Component colours start from the SPICE class letter (R/C/L/D/Q/...),
-  so a resistor is never confused with a capacitor.
-* Two-terminal *passives* (R, C, L) treat their two pins as unordered
-  (a resistor flipped end-for-end is the same resistor).  Every other
-  element keeps pin order, because polarity / pin role matters
-  (diode anode vs cathode, BJT C/B/E, op-amp +/-, ...).
-
-1-WL never assigns different colours to two genuinely isomorphic
-graphs, so ``topology_equivalent`` has *no* false alarms: it will never
-report drift on a circuit that actually round-tripped correctly.  It
-can in principle miss drift between two WL-indistinguishable graphs
-(extremely rare for real circuits), which only makes it conservative.
-"""
+"""Pin-aware connectivity comparison for SPICE netlists."""
 from __future__ import annotations
 
 import hashlib
+from collections import Counter, defaultdict
+from time import monotonic
 from typing import Dict, List, Tuple
 
-from .parser.netlist_to_asc import NetlistParser, ComponentType, Component
+from .parser.netlist_to_asc import AscGenerator, NetlistParser, ComponentType, Component
 
 # Element classes whose two terminals are electrically interchangeable.
 # A flipped resistor/capacitor/inductor is the same circuit, so we treat
@@ -70,6 +34,8 @@ def component_pins(comp: Component) -> List[str]:
     the optional control / output terminals, then any extra subcircuit
     pins.  Blank fields (unused terminals) are dropped.
     """
+    if comp.comp_type in (ComponentType.BJT, ComponentType.MOSFET, ComponentType.JFET):
+        return [comp.node_pos, comp.node_ctrl, comp.node_neg, *comp.extra_nodes]
     nodes = [comp.node_pos, comp.node_neg]
     for n in (comp.node_ctrl, comp.node_ctrl2, comp.node_out):
         if n:
@@ -78,81 +44,152 @@ def component_pins(comp: Component) -> List[str]:
     return [n for n in nodes if n]
 
 
-def _parse(netlist: str) -> List[Component]:
-    return NetlistParser().parse_string(netlist).components
+def _graph(netlist: str):
+    parser = NetlistParser().parse_string(netlist)
+    models = AscGenerator._local_model_types(parser)
+    devices = []
+    unsupported = []
+    for comp in parser.components:
+        kind = comp.raw_line[0].upper() if comp.raw_line else comp.name[0].upper()
+        controller = comp.value.split()[0] if kind in 'FH' and comp.value else ''
+        if (kind in 'EG' and not comp.node_ctrl) or kind == 'B':
+            # Expressions can contain node and device references whose roles
+            # cannot be inferred from the output terminals.
+            unsupported.append(comp.name)
+        pins = component_pins(comp)
+        words = comp.raw_line.split()
+        if kind in 'QJ' and len(words) >= 6 and not comp.extra_nodes:
+            candidate = words[5]
+            if candidate.casefold() in models and words[4].casefold() not in models:
+                pins.append(words[4])
+            elif (words[4].casefold() not in models and candidate[0].isalpha()
+                  and candidate.casefold() != 'off' and '=' not in candidate):
+                unsupported.append(comp.name)
+        if kind == 'M' and len(words) == 5:
+            if models.get(words[4].casefold(), '').startswith('vdmos'):
+                pins = pins[:3]
+            elif not comp.symbol_hint:
+                unsupported.append(comp.name)
+        devices.append((comp.name, kind, pins, controller,
+                        comp.comp_type in _SYMMETRIC_TYPES))
+    for directive in parser.directives:
+        words = directive.text.split()
+        if not words:
+            continue
+        name = words[0]
+        kind = name[0].upper()
+        if kind == 'W' and len(words) >= 5:
+            devices.append((name, kind, words[1:3], words[3], False))
+        elif kind == 'A' and len(words) >= 10:
+            devices.append((name, kind, words[1:9], '', False))
+        elif not name.startswith('.') or name.lower() == '.if':
+            unsupported.append(name)
+
+    colors = []
+    adjacency = []
+
+    def vertex(color):
+        colors.append(color)
+        adjacency.append(defaultdict(list))
+        return len(colors) - 1
+
+    def edge(a, b, role):
+        adjacency[a][b].append(role)
+        adjacency[b][a].append(role)
+
+    nodes = {}
+    names = {}
+    pin_count = 0
+    for name, kind, pins, _, symmetric in devices:
+        index = vertex(('device', kind))
+        key = name.casefold()
+        if key in names:
+            unsupported.append(name)
+        names[key] = index
+        for position, pin in enumerate(pins):
+            net = '0' if _is_ground(pin) else pin.casefold()
+            if net not in nodes:
+                nodes[net] = vertex(('net', net == '0'))
+            edge(index, nodes[net], 'pin' if symmetric else f'pin:{position}')
+            pin_count += 1
+
+    for index, (name, _, _, controller, _) in enumerate(devices):
+        if controller:
+            target = names.get(controller.casefold())
+            if target is None:
+                unsupported.append(name)
+            else:
+                link = vertex(('control',))
+                edge(index, link, 'controlled')
+                edge(target, link, 'controller')
+
+    adjacency = [{n: tuple(sorted(roles)) for n, roles in edges.items()}
+                 for edges in adjacency]
+    return colors, adjacency, len(devices), pin_count, unsupported
+
+
+def _refine(colors, adjacency, rounds):
+    colors = [_stable_hash(color) for color in colors]
+    for _ in range(rounds):
+        colors = [_stable_hash((color, sorted((roles, colors[n])
+                                              for n, roles in edges.items())))
+                  for color, edges in zip(colors, adjacency)]
+    return colors
 
 
 def topology_signature(netlist: str, rounds: int = 8) -> str:
-    """Return a node-rename-invariant hash of the netlist's connectivity.
-
-    Args:
-        netlist: SPICE netlist text.
-        rounds: max WL refinement rounds (refinement also stops early
-            once colours are stable).
-
-    Returns:
-        A short hex string.  Equal strings  => same circuit topology up
-        to node renaming (and pin-swap for R/C/L).  Different strings
-        => the wiring genuinely differs.
-    """
-    comps = _parse(netlist)
-    if not comps:
-        return _stable_hash(("empty",))
-
-    # Incidence: node name -> list of (component index, pin index)
-    node_inc: Dict[str, List[Tuple[int, int]]] = {}
-    comp_pins: List[List[str]] = []
-    for ci, c in enumerate(comps):
-        pins = component_pins(c)
-        comp_pins.append(pins)
-        for pi, node in enumerate(pins):
-            node_inc.setdefault(node, []).append((ci, pi))
-
-    is_sym = [c.comp_type in _SYMMETRIC_TYPES for c in comps]
-    # Anchor ground; everything else starts identical.
-    node_color: Dict[str, str] = {
-        n: ("G" if _is_ground(n) else "N") for n in node_inc
-    }
-    comp_color: List[str] = [c.comp_type.value for c in comps]
-
-    for _ in range(rounds):
-        new_comp = []
-        for ci, pins in enumerate(comp_pins):
-            ncols = [node_color[n] for n in pins]
-            pin_sig = tuple(sorted(ncols)) if is_sym[ci] else tuple(ncols)
-            new_comp.append(_stable_hash((comp_color[ci], pin_sig)))
-        new_node = {}
-        for n, inc in node_inc.items():
-            sig = sorted(
-                (comp_color[ci], "S" if is_sym[ci] else pi)
-                for ci, pi in inc
-            )
-            new_node[n] = _stable_hash((node_color[n], tuple(sig)))
-        if new_comp == comp_color and new_node == node_color:
-            break  # converged
-        comp_color, node_color = new_comp, new_node
-
-    return _stable_hash(tuple(sorted(comp_color)))
+    """Return an invariant connectivity hash for quick rejection."""
+    colors, adjacency, *_ = _graph(netlist)
+    return _stable_hash(sorted(_refine(colors, adjacency, rounds)))
 
 
 def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
-    """Compare two netlists for node-rename-invariant connectivity.
+    """Decide pin-aware isomorphism within a bounded search."""
+    deadline = monotonic() + 2
+    ca, a, na, pa, ua = _graph(netlist_a)
+    cb, b, nb, pb, ub = _graph(netlist_b)
+    info = {"components_a": na, "components_b": nb,
+            "pin_incidences_a": pa, "pin_incidences_b": pb}
+    if ua or ub:
+        info["reason"] = "Unsupported topology: " + ", ".join(dict.fromkeys(ua + ub))
+        return False, info
+    if Counter(ca) != Counter(cb):
+        return False, info
+    if len(a) >= 850:
+        info["reason"] = "Exact comparison exceeded the vertex limit"
+        return False, info
+    ra, rb = _refine(ca, a, 8), _refine(cb, b, 8)
+    if Counter(ra) != Counter(rb):
+        return False, info
 
-    Returns ``(equivalent, info)``.  ``info`` carries a small,
-    human-readable diff (component counts and total pin-incidence on
-    each side) so callers can produce a useful message without
-    re-parsing.
-    """
-    comps_a = _parse(netlist_a)
-    comps_b = _parse(netlist_b)
-    sig_a = topology_signature(netlist_a)
-    sig_b = topology_signature(netlist_b)
-    pins_a = sum(len(component_pins(c)) for c in comps_a)
-    pins_b = sum(len(component_pins(c)) for c in comps_b)
-    info = {
-        "components_a": len(comps_a),
-        "components_b": len(comps_b),
-        "pin_incidences_a": pins_a,
-        "pin_incidences_b": pins_b,
-    }
-    return sig_a == sig_b, info
+    groups = defaultdict(list)
+    for index, color in enumerate(rb):
+        groups[color].append(index)
+    order = sorted(range(len(a)), key=lambda index: (len(groups[ra[index]]), -len(a[index])))
+    mapping = {}
+    used = set()
+
+    def match(depth):
+        if monotonic() > deadline:
+            raise TimeoutError
+        if depth == len(order):
+            return True
+        i = order[depth]
+        for j in groups[ra[i]]:
+            if j in used or ca[i] != cb[j] or len(a[i]) != len(b[j]):
+                continue
+            if any(a[i].get(k) != b[j].get(v) for k, v in mapping.items()):
+                continue
+            mapping[i] = j
+            used.add(j)
+            if match(depth + 1):
+                return True
+            del mapping[i]
+            used.remove(j)
+        return False
+
+    try:
+        return match(0), info
+    except TimeoutError:
+        info["reason"] = "Exact comparison exceeded the time limit"
+        return False, info
