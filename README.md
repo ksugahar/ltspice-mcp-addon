@@ -53,6 +53,21 @@ generated script also holds the netlist's own lines as hidden text, and reading
 it back returns those: change the netlist, not the drawn wires. Over MCP the tool
 writes no files: the converted text is in the reply.
 
+### Japanese and other non-ASCII text in a sheet
+
+LTspice 26 does not read a sheet as UTF-8: `10µ` becomes `10Âµ`, which it
+takes as 10. It does not open a sheet that starts with a byte order mark. The
+converter writes sheets as LTspice reads them. For sheets that another tool
+saved, close them in LTspice and run:
+
+```
+ltspice-convert --fix-encoding --dry-run folder/
+ltspice-convert --fix-encoding folder/
+```
+
+The first only reports. The second changes the encoding, not the text, and
+keeps each original as `name.asc.bak`.
+
 ## MATLAB and Simulink
 
 `knowhow/matlab` is a MATLAB client: RAW and log readers, netlist editors,

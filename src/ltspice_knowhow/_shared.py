@@ -51,6 +51,44 @@ def decode_sheet(raw: bytes) -> str:
         "it sees other characters in names and values such as 10\u00b5\n")
 
 
+def repair_sheet_bytes(raw: bytes) -> tuple[str, bytes]:
+    """Why LTspice misreads an .asc file, and the bytes it reads as meant.
+
+    The reason is empty, and the bytes are the same, for a sheet LTspice reads.
+    Only the encoding changes: every character and line ending stays. Raises
+    ValueError for a file that is not a sheet or does not decode cleanly."""
+    if raw[:3] == b"\xef\xbb\xbf":
+        reason, codec, body = "UTF-8 with a byte order mark: LTspice does not open it", "utf-8", raw[3:]
+    elif raw[:2] == b"\xff\xfe":
+        reason, codec, body = "UTF-16 with a byte order mark: LTspice does not open it", "utf-16-le", raw[2:]
+    elif raw[:2] == b"\xfe\xff":
+        reason, codec, body = "UTF-16 BE: LTspice does not open it", "utf-16-be", raw[2:]
+    elif _bare_utf16(raw) == "utf-16-be":
+        reason, codec, body = "UTF-16 BE: LTspice does not open it", "utf-16-be", raw
+    elif _bare_utf16(raw):
+        reason, codec, body = "", "utf-16-le", raw
+    else:
+        reason, codec, body = "UTF-8: LTspice reads other characters", "utf-8", raw
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError:
+            reason, codec = "", "latin-1"  # 8-bit text, as LTspice takes it
+        if raw.isascii():
+            reason = ""
+    try:
+        text = body.decode(codec)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"damaged {codec} text at byte {exc.start}") from exc
+    if not text[:8].lower().startswith("version "):
+        raise ValueError("not an LTspice sheet: it does not start with a Version line")
+    if not reason:
+        return "", raw
+    fixed = encode_asc_text(text)
+    if decode_asc_bytes(fixed) != text:
+        raise ValueError("the text does not survive a change of encoding")
+    return reason, fixed
+
+
 def _bare_utf16(raw: bytes) -> str:
     """The UTF-16 codec of bytes without a mark, or an empty string.
 

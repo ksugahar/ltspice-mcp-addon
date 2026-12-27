@@ -1,6 +1,6 @@
 """Command-line interface for :mod:`ltspice_knowhow`.
 
-Three modes -- convert, check, info -- wrapped around the same Python API
+Four modes -- convert, check, info, fix-encoding -- wrapped around the same Python API
 the server's ``knowhow`` tool uses, installed as ``ltspice-convert``.
 
 Examples
@@ -24,6 +24,11 @@ Show a summary of a circuit:
     ltspice-convert --info input.asc
     ltspice-convert --info --json input.asc   # machine-readable
 
+Save sheets that LTspice misreads (UTF-8, byte order mark) as it reads them:
+
+    ltspice-convert --fix-encoding --dry-run folder/   # only report
+    ltspice-convert --fix-encoding folder/ one.asc     # keeps one.asc.bak
+
 Add a third-party symbol library to the .asy search path:
 
     ltspice-convert --asy-dir /path/to/MyLib/sym input.asc -o output.cir
@@ -37,7 +42,9 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import traceback
 from collections import Counter
 from pathlib import Path
@@ -906,6 +913,82 @@ def cmd_info(args) -> int:
 # main()
 # =============================================================================
 
+def _free_backup(path: Path) -> Path:
+    """``x.asc.bak``, or ``x.asc.bak2`` and so on: no backup is overwritten."""
+    backup, n = path.with_name(path.name + '.bak'), 2
+    while backup.exists():
+        backup, n = path.with_name(f'{path.name}.bak{n}'), n + 1
+    return backup
+
+
+def _replace_keeping_backup(path: Path, old: bytes, new: bytes) -> Path:
+    """Write ``new`` to ``path`` whole or not at all, after saving ``old``."""
+    backup = _free_backup(path)
+    with open(backup, 'xb') as f:
+        f.write(old)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(new)
+        shutil.copymode(path, name)
+        if path.read_bytes() != old:
+            raise OSError('the file changed while it was being repaired')
+        os.replace(name, path)
+    except BaseException:
+        os.unlink(name)
+        backup.unlink()
+        raise
+    return backup
+
+
+def cmd_fix_encoding(args) -> int:
+    """Save sheets in an encoding LTspice reads. A folder means every .asc
+    file under it. Exit 1 when a file failed or, with --dry-run, needs it."""
+    from ._shared import repair_sheet_bytes
+    for stream in (sys.stdout, sys.stderr):
+        # A file name the console cannot show must not stop a folder half done.
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
+    sheets = {}  # path -> whether it was named, not found in a folder
+    failed = needed = 0
+    for name in args.inputs:
+        path = Path(name)
+        if path.is_dir():
+            for found in sorted(path.rglob('*')):
+                if found.suffix.lower() == '.asc' and found.is_file():
+                    sheets.setdefault(found, False)
+        elif path.suffix.lower() == '.asc' and path.is_file():
+            sheets[path] = True
+        else:
+            print(f'{path}: not an .asc file or a folder', file=sys.stderr)
+            failed += 1
+    for path, named in sheets.items():
+        try:
+            raw = path.read_bytes()
+            try:
+                reason, fixed = repair_sheet_bytes(raw)
+            except ValueError as exc:
+                # Other programs use .asc too; only a named file is an error.
+                failed += named or 'not an LTspice sheet' not in str(exc)
+                print(f'{path}: skipped, {exc}', file=sys.stderr)
+                continue
+            if not reason:
+                continue
+            needed += 1
+            if args.dry_run:
+                print(f'{path}: {reason}')
+            else:
+                backup = _replace_keeping_backup(path, raw, fixed)
+                print(f'{path}: {reason}. Fixed, original in {backup.name}')
+        except OSError as exc:
+            done = 'not read' if args.dry_run else 'not repaired'
+            print(f'{path}: {done}, {exc}', file=sys.stderr)
+            failed += 1
+    what = 'to fix' if args.dry_run else 'found to fix'
+    print(f'{len(sheets)} .asc file(s), {needed} {what}, {failed} failed')
+    return 1 if failed or (args.dry_run and needed) else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog='ltspice-convert',
@@ -918,11 +1001,13 @@ Examples:
   ltspice-convert *.asc -o build/ --to cir
   ltspice-convert --check input.asc
   ltspice-convert --info input.asc --json
+  ltspice-convert --fix-encoding --dry-run folder/
 """,
     )
     p.add_argument(
         'inputs', nargs='+', metavar='INPUT',
-        help='input file(s): .asc, .cir, .net, .sp, .py',
+        help='input file(s): .asc, .cir, .net, .sp, .py; with '
+             '--fix-encoding, .asc files and folders',
     )
     p.add_argument(
         '-o', '--output', metavar='PATH',
@@ -940,6 +1025,16 @@ Examples:
     p.add_argument(
         '--strict', action='store_true',
         help='with --check, exit 1 on any warning',
+    )
+    p.add_argument(
+        '--fix-encoding', action='store_true',
+        help='save .asc files LTspice misreads (UTF-8, byte order mark) in an '
+             'encoding it reads; the original stays beside each as .bak. '
+             'Close the sheets in LTspice first',
+    )
+    p.add_argument(
+        '--dry-run', action='store_true',
+        help='with --fix-encoding, only report; exit 1 if a file needs it',
     )
     p.add_argument(
         '--info', action='store_true',
@@ -977,7 +1072,14 @@ Examples:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.dry_run and not args.fix_encoding:
+        parser.error('--dry-run needs --fix-encoding')
+    if args.fix_encoding:
+        if args.output or args.to or args.check or args.info:
+            parser.error('--fix-encoding does not go with -o, --to, --check or --info')
+        return cmd_fix_encoding(args)
 
     # Merge CLI --asy-dir with env var (CLI takes priority).
     env_dirs = []
