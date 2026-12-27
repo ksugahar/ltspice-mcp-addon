@@ -219,3 +219,35 @@ def test_a_model_or_an_inner_card_does_not_stand_for_a_drawn_part() -> None:
     assert warning in _by_hand("CARD:V1 1 0 1", "CARD:D2 1 0 D2", ".model D2 D", hidden=True, parts=parts)
     assert warning in _by_hand("CARD:V1 1 0 1", ".subckt c p n", "CARD:D1 p n x", ".ends c", hidden=True, parts=parts)
     assert warning not in _by_hand("CARD:V1 1 0 1", "CARD:D1 1 0 D2", hidden=True, parts=parts)
+
+
+def test_every_label_of_an_element_is_read() -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        d.add(elm.Label().label("SPICELINE:R1 a 0 1k", loc="top").label("SPICELINE:R2 a 0 2k", loc="bottom"))
+        d.add(elm.Resistor().at((4, 3)).down().label("R3").label("1k").label("CARD:R4 a 0 1k"))
+        d.add(elm.Ground())
+    lines = schemdraw_to_cir(d).splitlines()
+    assert {"R1 a 0 1k", "R2 a 0 2k", "R4 a 0 1k"} < set(lines)
+    assert sum(line.startswith("R") for line in lines) == 4
+
+
+def test_a_quote_in_a_comment_does_not_join_lines() -> None:
+    block = ['.subckt cell p n', '.inc load.inc ; 2" board', 'R2 p n 1k ; 3" board', 'R3 p n 2k', '.ends']
+    assert _by_hand("SPICELINE:X1 a 0 cell", r"\n".join(block), hidden=True) == ["X1 a 0 cell", *block, ".end"]
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_block_written_beside_hidden_cards_keeps_its_delimiters(hidden) -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    cards = [".if 1", "R1 a 0 1k", ".else", "R2 a 0 2k", ".endif", ".subckt c p n", "R3 p n 1", ".ends"]
+    with schemdraw.Drawing(show=False) as d:
+        if hidden:
+            d.add(elm.Annotate().at((2, 0)).delta(1, 1).label("SPICELINE:V1 a 0 1"))
+        for card in cards:
+            d.add(elm.Label().at((2, 1)).label(card if card[0] == "." else "SPICELINE:" + card))
+    assert schemdraw_to_cir(d).splitlines()[1:] == ["V1 a 0 1"] * hidden + cards + [".end"]

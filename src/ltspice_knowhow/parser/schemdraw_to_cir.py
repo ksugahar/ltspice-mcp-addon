@@ -120,11 +120,24 @@ def _unpacked(block: str) -> str:
         if lines and re.match(r'\s*\.(inc|include|lib)\s', lines[-1], re.IGNORECASE) and words:
             card = (words[0][0] in '.*;+' or words[0][0].isalpha() and '\\' not in words[0]
                     and len(words) > 2 and words[1][0] != ';')
-            if lines[-1].count('"') % 2 or not card:
+            if lines[-1].split(';')[0].count('"') % 2 or not card:
                 lines[-1] += r'\n' + piece
                 continue
         lines.append(piece)
     return '\n'.join(lines)
+
+
+def _label_lines(element) -> List[str]:
+    """Every line of every label of an element. The first label of a part is
+    its name; a further one is its value unless it says that it is a card."""
+    texts = [str(label.label) for label in getattr(element, '_userlabels', [])
+             if getattr(label, 'label', None)]
+    if not texts:
+        texts = ['\n'.join(filter(None, _parse_label(element)))]
+    lines = [line for text in texts[:1] for line in text.split('\n')]
+    free = type(element).__name__ in ('Label', 'Annotate')
+    return lines + [line for text in texts[1:] for line in text.split('\n')
+                    if free or line.strip().startswith(('CARD:', 'SPICELINE:', 'DIRECTIVE:'))]
 
 
 def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
@@ -506,7 +519,7 @@ class SchemdrawToCir:
         cards = []  # (card, whether it may as well be a net or a value)
         for elem in drawing.elements:
             hidden = type(elem).__name__ == 'Annotate'
-            for text in '\n'.join(filter(None, _parse_label(elem))).split('\n'):
+            for text in _label_lines(elem):
                 text = text.strip()
                 words = text.split()
                 if not words or not hidden and re.match(r'\.\d', text):
@@ -528,9 +541,17 @@ class SchemdrawToCir:
                         cards.append((text, True))
                 elif kind == '.' or kind == 'K' and len(words) >= 4 or kind == 'A' and len(words) >= 10:
                     cards.append((_unpacked(text) if text.lower().startswith('.subckt') else text, False))
-        # Beside a whole circuit a single visible word is a net name.
-        self.cards = [card for card, unsure in cards if not (unsure and self.complete)
-                      and card.strip().casefold() != '.end']
+        # Beside a whole circuit a single visible word is a net name, unless it
+        # belongs to a block that is open there.
+        blocks = {'.subckt': 1, '.if': 1, '.ends': -1, '.endif': -1}
+        depth = 0
+        for card, unsure in cards:
+            word = card.split()[0].casefold() if card.strip() else '.end'
+            if word == '.end' or unsure and self.complete and (word == '.op' or not depth):
+                continue
+            self.cards.append(card)
+            depth = max(0, depth + sum(blocks.get(line.split()[0].casefold(), 0)
+                                       for line in card.splitlines() if line.strip()))
 
         # ノード名の復元: numeric ノード → named ノード
         # spice_lines 中のノード番号を、発見順に名前付きノードに置換
