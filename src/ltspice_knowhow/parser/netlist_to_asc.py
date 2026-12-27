@@ -160,6 +160,10 @@ def _is_title(lines: List[str]) -> bool:
     return fields < minimum and not (instance_like and fields >= 3)
 
 
+def _encode_directive(text: str) -> str:
+    return text.replace('\\', '\\\\').replace('\n', r'\n')
+
+
 def directive_keyword(line: str) -> str:
     words = re.split(r'[\s(]+', line.strip(), maxsplit=1)
     return words[0].casefold()
@@ -267,7 +271,6 @@ class NetlistParser:
         closing: List[str] = []
         self.ambiguous_title = False
         self.discarded_device_title = False
-        self.unrepresentable_path = False
         scopes = {'.subckt': '.ends', '.if': '.endif'}
         for line in lines:
             key = directive_keyword(line)
@@ -295,10 +298,6 @@ class NetlistParser:
             if not line:
                 continue
             keyword = directive_keyword(line)
-            if keyword in {'.inc', '.include', '.lib'}:
-                fields = line.split(maxsplit=2)
-                if len(fields) > 1 and not fields[1].startswith('"') and chr(92) + 'n' in fields[1]:
-                    self.unrepresentable_path = True
             if keyword in scopes:
                 if not closing:
                     block_start = i
@@ -311,7 +310,7 @@ class NetlistParser:
                 if keyword == closing[-1]:
                     closing.pop()
                     if not closing:
-                        self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start, scoped=True))
+                        self.directives.append(SpiceDirective(text=_encode_directive('\n'.join(block)), line_index=block_start, scoped=True))
                         block.clear()
                 continue
 
@@ -392,7 +391,7 @@ class NetlistParser:
 
         self._normalize_nodes()
         if block:
-            self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start, scoped=True))
+            self.directives.append(SpiceDirective(text=_encode_directive('\n'.join(block)), line_index=block_start, scoped=True))
             self.unparsed_lines.append((len(lines), f'unterminated block: {block[0]}'))
         return self
 
@@ -1400,8 +1399,6 @@ class AscGenerator:
     def generate(self, layouter: CircuitLayouter, parser: NetlistParser,
                  sheet_width: int = 0, sheet_height: int = 0) -> str:
         """ASCファイル内容を生成"""
-        if parser.unrepresentable_path:
-            raise ValueError('Unquoted library path contains the ASC newline escape')
         import tempfile
         from pathlib import Path
         from .asc_parser import AscParser, NetlistExtractor
@@ -1415,7 +1412,7 @@ class AscGenerator:
 
         def tokens(card, pins):
             words = re.findall(r'"[^"]*"|[^\s"]+', card)
-            return (words[0], tuple(w.casefold() for w in words[1:pins + 1]),
+            return (words[0], tuple("0" if w.casefold() == "gnd" else w.casefold() for w in words[1:pins + 1]),
                     tuple(words[pins + 1:]))
 
         for attempt in range(3):
@@ -1663,7 +1660,7 @@ class AscGenerator:
             return None
         heads = [
             d.text.split('\\n')[0].split() for d in directives
-            if re.match(rf'\.subckt\s+{re.escape(comp.value)}(\s|$|\\n)', d.text.strip(),
+            if re.match(rf'\.subckt\s+{re.escape(comp.value)}(\s|$)', d.text.strip(),
                         re.IGNORECASE)
         ]
         if len(heads) != 1:
@@ -1712,7 +1709,7 @@ class AscGenerator:
         node 0 are left open, which LTspice writes as node 0."""
         from .asc_parser import AsyParser
         line = text.split()
-        if len(line) < 10 or any(c in text for c in '";') or '\\n' in text:
+        if len(line) < 10 or any(c in text for c in '";') or '\n' in text:
             return None
         nodes = {i: n for i, n in enumerate(line[1:9], 1) if n != '0' and n.lower() != 'gnd'}
         dirs = self.asy_search_dirs or None
@@ -1902,9 +1899,9 @@ class AscGenerator:
         )
 
     def _directive_texts(self, placed, parser, excluded=()):
-        texts = [(pc.component.line_index, pc.component.raw_line) for pc in placed
+        texts = [(pc.component.line_index, _encode_directive(pc.component.raw_line)) for pc in placed
                  if self._is_raw_directive_component(pc.component)]
-        texts += [(d.line_index, d.text) for d in parser.directives
+        texts += [(d.line_index, d.text if d.scoped else _encode_directive(d.text)) for d in parser.directives
                   if d.text and id(d) not in excluded]
         return [text for _, text in sorted(texts)]
 

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from time import monotonic
 from typing import Dict, List, Tuple
 
+from .parser.asc_parser import _decode_directive
 from .parser.netlist_to_asc import AscGenerator, NetlistParser, ComponentType, Component, directive_keyword
 
 # Element classes whose two terminals are electrically interchangeable.
@@ -63,7 +64,24 @@ def _graph(netlist: str):
             unsupported.append(comp.name)
         pins = component_pins(comp)
         words = comp.raw_line.split()
-        if kind in 'QJ' and len(words) >= 6:
+        if kind == 'Q' and len(words) >= 6:
+            fifth, sixth = words[4:6]
+            model_types = {'npn', 'pnp', 'lateralnpn', 'lateralpnp'}
+            fifth_is_model = models.get(fifth.casefold(), '') in model_types
+            sixth_is_model = models.get(sixth.casefold(), '') in model_types
+            numeric_area = re.fullmatch(
+                r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+|meg|mil|[tgkmunpf])?',
+                sixth, re.I,
+            )
+            area_or_option = (sixth.casefold() == 'off' or '=' in sixth
+                              or (fifth_is_model and numeric_area))
+            if sixth_is_model and not fifth_is_model:
+                pins = pins[:3] + [fifth]
+            elif area_or_option and not sixth_is_model:
+                pins = pins[:3]
+            else:
+                unsupported.append(f'{comp.name}: ambiguous BJT model or substrate')
+        if kind == 'J' and len(words) >= 6:
             fifth, sixth = words[4:6]
             if fifth.casefold() in models or sixth.casefold() == 'off' or '=' in sixth:
                 pins = pins[:3]
@@ -77,7 +95,7 @@ def _graph(netlist: str):
             elif len(words) < 6 or '=' in words[5] or words[5].casefold() == 'off':
                 unsupported.append(comp.name)
         # A different model or override may change the wiring inside an X call.
-        role = (kind, tuple(words[1 + len(pins):])) if kind == 'X' else kind
+        role = (kind, re.sub(r'\s*=\s*', '=', ' '.join(words[1 + len(pins):])).casefold()) if kind == 'X' else kind
         devices.append((comp.name, role, pins, controller,
                         comp.comp_type in _SYMMETRIC_TYPES))
     for directive in parser.directives:
@@ -92,8 +110,12 @@ def _graph(netlist: str):
             unsupported.append(name)
         elif kind == 'A' and len(words) >= 10:
             devices.append((name, kind, words[1:9], '', False))
+        elif directive_keyword(directive.text) in {'.inc', '.include', '.lib'}:
+            definitions.append(('external library', directive.text))
         elif directive_keyword(directive.text) == '.subckt':
-            definitions.append(tuple(tuple(line.split()) for line in directive.text.split('\\n')
+            if any(directive_keyword(line) == '.if' for line in _decode_directive(directive.text).splitlines()):
+                unsupported.append(f'{directive.text.split()[1]}: unresolved nested condition')
+            definitions.append(tuple(tuple(line.split()) for line in _decode_directive(directive.text).splitlines()
                                      if line and not line.startswith('*')))
         elif (not name.startswith('.') or directive_keyword(directive.text) in {'.if', '.global', '.connect', '.alias'}
               or directive.scoped):
@@ -181,7 +203,7 @@ def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
     info = {"components_a": na, "components_b": nb,
             "pin_incidences_a": pa, "pin_incidences_b": pb}
     if da != db:
-        info["reason"] = "Local subcircuit definitions differ"
+        info["reason"] = "Subcircuit definitions or external library directives differ"
         return False, info
     if ua or ub:
         info["reason"] = "Unsupported topology: " + ", ".join(dict.fromkeys(ua + ub))

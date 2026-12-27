@@ -106,22 +106,11 @@ def asc_to_netlist(asc_text: str, use_ltspice=None,
     from pathlib import Path as _Path
     from .parser.asc_parser import asc_to_netlist as _impl
 
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".asc", delete=False, encoding="utf-8"
-    ) as tmp:
-        tmp.write(asc_text)
-        tmp_path = tmp.name
-    try:
-        _dirs = (
-            [_Path(d) for d in asy_search_dirs]
-            if asy_search_dirs else None
-        )
-        # use_ltspice=None propagates to prefer_ltspice=None, which the
-        # low-level impl resolves to "auto" (LTspice if available).
-        return _impl(tmp_path, prefer_ltspice=use_ltspice,
-                     asy_search_dirs=_dirs)
-    finally:
-        _Path(tmp_path).unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        path = _Path(folder) / "schematic.asc"
+        path.write_text(asc_text, encoding="utf-8", newline="\n")
+        dirs = [_Path(d) for d in asy_search_dirs] if asy_search_dirs else None
+        return _impl(str(path), prefer_ltspice=use_ltspice, asy_search_dirs=dirs)
 
 
 # Backwards-compatible aliases (mcp-server-document used these names)

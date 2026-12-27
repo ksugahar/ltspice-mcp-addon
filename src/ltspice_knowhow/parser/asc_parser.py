@@ -10,6 +10,7 @@ LTSpice ASC Parser & Netlist Extractor
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Set, Optional
 from pathlib import Path
+from functools import lru_cache
 import os
 import re
 import shutil
@@ -311,6 +312,7 @@ class AscSymbol:
     spice_model: str = ''
     spice_line: str = ''
     spice_line2: str = ''
+    prefix: str = ''
     windows: List[str] = field(default_factory=list)
     symbol_path: str = ''  # full path from SYMBOL line (e.g. 'Opamps\\opamp')
 
@@ -520,7 +522,7 @@ _SHORT_SYMBOLS = {'jumper'}
 # ``SYMATTR Prefix`` when the symbol is not in the hardcoded SYMBOL_TO_SPICE
 # map. Excludes A/K/U (special-function / coupling / opamp) which have their
 # own dedicated handling.
-_SPICE_CLASS_LETTERS = set('RCLVIDQMJEFGHBASTOX')
+_SPICE_CLASS_LETTERS = set('RCLVIDQMJEFGHBASTOX&@')
 
 
 # =============================================================================
@@ -535,7 +537,6 @@ _LTSPICE_LIB_ZIP_CANDIDATES = [
 
 def _find_ltspice_lib_zip() -> Optional[Path]:
     """LTspice lib.zip を探す"""
-    import os
     for p in _LTSPICE_LIB_ZIP_CANDIDATES:
         if p.is_file():
             return p
@@ -648,6 +649,11 @@ class AsyParser:
         if stock and name in cls._text_cache:
             return cls._text_cache[name]
         if stock:
+            installed = cls._installed_symbols()
+            path = installed.get(name.casefold()) or installed.get(base.casefold())
+            if path is not None:
+                raw = path.read_bytes()
+        if raw is None:
             archive = cls._get_zip()
             if archive is not None:
                 wanted = f'lib/sym/{name}.asy'.casefold()
@@ -658,19 +664,27 @@ class AsyParser:
                                   and e.rsplit('/', 1)[-1].casefold() == base.casefold() + '.asy'), None)
                 if entry is not None:
                     raw = archive.read(entry)
-        raw = raw or b''
-        if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
-            value = raw.decode('utf-16')
-        else:
-            try:
-                value = raw.decode('utf-8-sig')
-            except UnicodeDecodeError:
-                value = raw.decode('latin-1')
+        from .._shared import decode_asc_bytes
+
+        value = decode_asc_bytes(raw or b'')
         if stock:
             cls._text_cache[name] = value
         return value
 
     _text_cache: Dict[str, str] = {}
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _installed_symbols():
+        local = os.environ.get('LOCALAPPDATA')
+        if not local:
+            return {}
+        root = Path(local) / 'LTspice' / 'lib' / 'sym'
+        paths = {}
+        for path in sorted(root.rglob('*.asy')):
+            paths[path.relative_to(root).with_suffix('').as_posix().casefold()] = path
+            paths.setdefault(path.stem.casefold(), path)
+        return paths
 
     @classmethod
     def find_and_parse(cls, symbol_path: str, search_dirs=None) -> Optional[List[AsyPin]]:
@@ -749,23 +763,16 @@ class AsyParser:
         LTspice rotations: R0, R90, R180, R270, M0, M90, M180, M270
         In LTspice coordinate system (Y increases downward):
         - R90 = 90 degrees clockwise
-        - M = mirror about Y axis (negate X), then apply rotation
+        - M = rotate, then mirror about the Y axis
         """
-        mirror = rotation.startswith('M')
         angle = int(rotation[1:]) if len(rotation) > 1 else 0
-
-        if mirror:
-            x = -x
-
-        if angle == 0:
-            return (x, y)
-        elif angle == 90:
-            return (-y, x)
+        if angle == 90:
+            x, y = -y, x
         elif angle == 180:
-            return (-x, -y)
+            x, y = -x, -y
         elif angle == 270:
-            return (y, -x)
-        return (x, y)
+            x, y = y, -x
+        return (-x if rotation.startswith('M') else x, y)
 
 
 # =============================================================================
@@ -868,6 +875,8 @@ class AscParser:
 
                 if attr_name == 'InstName':
                     current_symbol.inst_name = attr_value
+                elif attr_name == 'Prefix':
+                    current_symbol.prefix = attr_value
                 elif attr_name == 'Value':
                     current_symbol.value = attr_value
                 elif attr_name == 'Value2':
@@ -950,42 +959,16 @@ class AscParser:
                 (sym.x + off[0], sym.y + off[1]) for off in offsets5
             )
 
-        # 未知のシンボル → ワイヤ端点から端子位置を推定
-        return self._estimate_terminals(sym)
-
-    def _estimate_terminals(self, sym: AscSymbol,
-                             search_radius: int = 160
-                             ) -> Optional[Tuple[Tuple[int,int], ...]]:
-        """ワイヤ端点からシンボルの端子位置を推定"""
-        nearby = []
-        for w in self.wires:
-            for wx, wy in [(w.x1, w.y1), (w.x2, w.y2)]:
-                dist = abs(wx - sym.x) + abs(wy - sym.y)
-                if dist <= search_radius:
-                    nearby.append((wx, wy, dist))
-
-        if not nearby:
-            return None
-
-        # 距離でソートし、重複除去
-        seen = set()
-        unique = []
-        for wx, wy, d in sorted(nearby, key=lambda x: x[2]):
-            if (wx, wy) not in seen:
-                seen.add((wx, wy))
-                unique.append((wx, wy))
-
-        if len(unique) >= 2:
-            return tuple(unique[:max(len(unique), 8)])  # 最大8ピン
-        elif len(unique) == 1:
-            return (unique[0],)
-
         return None
 
 
 # =============================================================================
 # ネットリスト抽出器
 # =============================================================================
+
+def _decode_directive(text: str) -> str:
+    return re.sub(r'\\([\\n])', lambda match: '\n' if match[1] == 'n' else '\\', text)
+
 
 class NetlistExtractor:
     """ASCからSPICEネットリストを抽出する
@@ -998,7 +981,6 @@ class NetlistExtractor:
         self.asc = asc
         # 座標 → ノード名のマッピング
         self.coord_to_node: Dict[Tuple[int,int], str] = {}
-        self._node_counter = 0
         # InstName → SPICE name rename map (for fixing K-statements etc.)
         self._name_remap: Dict[str, str] = {}
 
@@ -1052,7 +1034,15 @@ class NetlistExtractor:
                 # Avoid leaking proprietary names: only emit the bare symbol
                 # type string, no path or model.
                 lines.append(f'* @sym={sym.symbol_type}')
-            lines.append(spice_line)
+            name, body = spice_line.split(maxsplit=1)
+            array = re.fullmatch(r'(.*)\[(\d+):(\d+)\]', name)
+            if array:
+                stem, first, last = array.groups()
+                start, end = int(first), int(last)
+                step = 1 if start <= end else -1
+                lines.extend(f'{stem}[{index}] {body}' for index in range(start, end + step, step))
+            else:
+                lines.append(spice_line)
 
         # Step 5: ディレクティブ (Improvement B & E)
         # TEXT directives in .asc use literal \n as line separator.
@@ -1062,7 +1052,7 @@ class NetlistExtractor:
         for text in self.asc.texts:
             if text.is_directive:
                 # Split on literal \n (which appears as \\n in the parsed text)
-                sub_lines = re.split(r'\\n(?=(?:[^"]*"[^"]*")*[^"]*$)', text.text)
+                sub_lines = _decode_directive(text.text).splitlines()
                 for sub in sub_lines:
                     sub = sub.strip()
                     if sub:
@@ -1073,7 +1063,7 @@ class NetlistExtractor:
             elif text.text.strip().startswith('.'):
                 # Non-directive TEXT that looks like a SPICE directive
                 # (sometimes users forget the ! prefix)
-                sub_lines = re.split(r'\\n(?=(?:[^"]*"[^"]*")*[^"]*$)', text.text)
+                sub_lines = _decode_directive(text.text).splitlines()
                 for sub in sub_lines:
                     sub = sub.strip()
                     if sub and sub.startswith('.'):
@@ -1091,11 +1081,8 @@ class NetlistExtractor:
         this same extractor) is not re-prefixed into `X§X§Q1` on a second
         pass through the pipeline.
         """
-        if not self._name_remap:
+        if not self._name_remap or re.match(r'^K\S*\s', line, re.I):
             return line
-        import re
-        # K-statement: K<name> L1 L2 [L3...] <coupling>
-        # Replace component names that were remapped
         for old_name, new_name in self._name_remap.items():
             # `(?<!§)` blocks the match if the candidate is already
             # preceded by the rename separator. `\b` keeps the original
@@ -1105,50 +1092,20 @@ class NetlistExtractor:
         return line
 
     def _build_net_groups(self) -> List[Set[Tuple[int,int]]]:
-        """ワイヤで接続された座標をUnion-Findでグループ化
+        """Join exact contacts represented by schematic records."""
+        from collections import Counter
 
-        LTSpiceのワイヤはコンポーネント端子を通り抜ける形で配線される。
-        端子位置でワイヤを分割（切断）してからUnion-Findを実行する。
-        """
-        # Step 1: 全端子座標を集める
-        terminal_coords: Set[Tuple[int,int]] = set()
-        for sym in self.asc.symbols:
-            terms = self.asc.get_component_terminals(sym)
-            if terms:
-                for t in terms:
-                    terminal_coords.add(t)
+        pin_counts = Counter(
+            pin for sym in self.asc.symbols
+            for pin in self.asc.get_component_terminals(sym) or ()
+        )
+        self._attached = {pin for pin, count in pin_counts.items() if count > 1}
+        self._attached.update((flag.x, flag.y) for flag in self.asc.flags)
+        wires = [((w.x1, w.y1), (w.x2, w.y2)) for w in self.asc.wires]
+        for start, end in wires:
+            self._attached.update((start, end))
+        all_coords = dict.fromkeys([*pin_counts, *sorted(self._attached)])
 
-        # Step 2: コンポーネントの端子ペア（内部接続）を集める
-        # 隣接する端子間をペアとして登録
-        internal_pairs: Set[Tuple[Tuple[int,int], Tuple[int,int]]] = set()
-        for sym in self.asc.symbols:
-            terms = self.asc.get_component_terminals(sym)
-            if terms and len(terms) >= 2:
-                for i in range(len(terms)):
-                    for j in range(i + 1, len(terms)):
-                        internal_pairs.add((terms[i], terms[j]))
-                        internal_pairs.add((terms[j], terms[i]))
-
-        # Step 3: ワイヤを端子位置で分割
-        split_wires = []
-        for w in self.asc.wires:
-            segments = self._split_wire_at_terminals(w, terminal_coords)
-            split_wires.extend(segments)
-
-        # Step 4: コンポーネント内部を通るセグメントを除外
-        # セグメントの両端がともに同一コンポーネントの端子ペアなら除外
-        external_wires = []
-        for seg in split_wires:
-            p1 = (seg[0], seg[1])
-            p2 = (seg[2], seg[3])
-            if (p1, p2) in internal_pairs:
-                continue  # コンポーネント内部のワイヤ
-            external_wires.append(seg)
-        split_wires = external_wires
-
-        # (snap tolerance already applied in _build_net_groups)
-
-        # Step 3: Union-Find
         parent: Dict[Tuple[int,int], Tuple[int,int]] = {}
 
         def find(c):
@@ -1164,27 +1121,20 @@ class NetlistExtractor:
             if ra != rb:
                 parent[ra] = rb
 
-        # 全座標を集める
-        all_coords: Set[Tuple[int,int]] = set()
-        for w in split_wires:
-            all_coords.add((w[0], w[1]))
-            all_coords.add((w[2], w[3]))
-        for f in self.asc.flags:
-            all_coords.add((f.x, f.y))
-        all_coords.update(terminal_coords)
+        self._wired = set()
+        for wire, (start, end) in zip(self.asc.wires, wires):
+            self._wired.update((start, end))
+            union(start, end)
+            for coord in all_coords:
+                if coord != start and coord != end and self._point_on_wire(*coord, wire):
+                    union(start, coord)
+                    self._attached.add(coord)
+                    self._wired.add(coord)
 
-        # 分割済みワイヤ端点を結合
-        for w in split_wires:
-            union((w[0], w[1]), (w[2], w[3]))
-
-        # FLAG座標がワイヤ上にあるかチェック
-        for f in self.asc.flags:
-            fc = (f.x, f.y)
-            for w in split_wires:
-                wire = AscWire(w[0], w[1], w[2], w[3])
-                if self._point_on_wire(f.x, f.y, wire):
-                    union(fc, (w[0], w[1]))
-                    break
+        named_coords = {}
+        for flag in self.asc.flags:
+            coord = (flag.x, flag.y)
+            union(coord, named_coords.setdefault(flag.name.casefold(), coord))
 
         # Jumper / net-tie symbols are zero-ohm shorts, not components:
         # union their pins so the two nets collapse into one. This matches
@@ -1197,29 +1147,6 @@ class NetlistExtractor:
                     for t in terms[1:]:
                         union(terms[0], t)
 
-        # Step 5: 端子座標をワイヤ端点にスナップ（近傍探索）
-        # 3端子素子の端子オフセットは概算なので、余裕をもたせる
-        SNAP_TOLERANCE = 64
-        wire_endpoints = set()
-        for seg in split_wires:
-            wire_endpoints.add((seg[0], seg[1]))
-            wire_endpoints.add((seg[2], seg[3]))
-        for f in self.asc.flags:
-            wire_endpoints.add((f.x, f.y))
-
-        for coord in list(terminal_coords):
-            if coord in wire_endpoints:
-                continue
-            best = None
-            best_dist = SNAP_TOLERANCE + 1
-            for wp in wire_endpoints:
-                dist = abs(coord[0] - wp[0]) + abs(coord[1] - wp[1])
-                if dist < best_dist:
-                    best_dist = dist
-                    best = wp
-            if best is not None and best_dist <= SNAP_TOLERANCE:
-                union(coord, best)
-
         # グループ化
         groups: Dict[Tuple[int,int], Set[Tuple[int,int]]] = {}
         for c in all_coords:
@@ -1227,53 +1154,6 @@ class NetlistExtractor:
             groups.setdefault(root, set()).add(c)
 
         return list(groups.values())
-
-    @staticmethod
-    def _split_wire_at_terminals(w: AscWire,
-                                  terminals: Set[Tuple[int,int]]
-                                  ) -> List[Tuple[int,int,int,int]]:
-        """ワイヤを端子位置で分割する
-
-        ワイヤ上に端子がある場合、その位置で切断して
-        複数のセグメントに分割する。
-        """
-        # ワイヤ上にある端子を探す
-        on_wire = []
-        for tx, ty in terminals:
-            # 水平ワイヤ
-            if w.y1 == w.y2 == ty:
-                min_x = min(w.x1, w.x2)
-                max_x = max(w.x1, w.x2)
-                if min_x < tx < max_x:  # 端点は除外（厳密に中間のみ）
-                    on_wire.append((tx, ty))
-            # 垂直ワイヤ
-            elif w.x1 == w.x2 == tx:
-                min_y = min(w.y1, w.y2)
-                max_y = max(w.y1, w.y2)
-                if min_y < ty < max_y:
-                    on_wire.append((tx, ty))
-
-        if not on_wire:
-            return [(w.x1, w.y1, w.x2, w.y2)]
-
-        # 端点と中間点をソートしてセグメントに分割
-        points = [(w.x1, w.y1)] + on_wire + [(w.x2, w.y2)]
-
-        if w.y1 == w.y2:
-            # 水平: X座標でソート
-            points.sort(key=lambda p: p[0])
-        else:
-            # 垂直: Y座標でソート
-            points.sort(key=lambda p: p[1])
-
-        segments = []
-        for i in range(len(points) - 1):
-            p1 = points[i]
-            p2 = points[i + 1]
-            if p1 != p2:
-                segments.append((p1[0], p1[1], p2[0], p2[1]))
-
-        return segments
 
     @staticmethod
     def _point_on_wire(px: int, py: int, w: AscWire) -> bool:
@@ -1292,7 +1172,7 @@ class NetlistExtractor:
 
     def _assign_flag_names(self, net_groups: List[Set[Tuple[int,int]]]):
         """FLAGの位置からノード名を割り当て"""
-        for flag in self.asc.flags:
+        for flag in sorted(self.asc.flags, key=lambda flag: (flag.name != '0', flag.name.casefold()), reverse=True):
             coord = (flag.x, flag.y)
             # このFLAGが所属するグループを探す
             for group in net_groups:
@@ -1304,6 +1184,8 @@ class NetlistExtractor:
 
     def _assign_node_names(self, net_groups: List[Set[Tuple[int,int]]]):
         """名前未割り当てのグループに自動名を付ける"""
+        self._reserved_names = {flag.name.casefold() for flag in self.asc.flags}
+        self._name_counters = {}
         for group in net_groups:
             # 既に名前があるか
             existing_name = None
@@ -1313,21 +1195,30 @@ class NetlistExtractor:
                     break
 
             if existing_name is None:
-                self._node_counter += 1
-                # Match LTspice's canonical anonymous-node form: N001, N002,
-                # ..., N999 (uppercase N, zero-padded width-3). LTspice uses
-                # this whenever a wire net has no FLAG/label. Earlier we used
-                # `n1`/`n2` lowercase which broke .raw trace-name matching
-                # against LTspice's own output (V(N010) vs V(n10) miss).
-                existing_name = f'N{self._node_counter:03d}'
+                if group & self._wired:
+                    existing_name = self._anonymous_name('N', 3)
+                elif group & self._attached:
+                    existing_name = self._anonymous_name('P', 3)
+                else:
+                    continue
 
             for c in group:
                 if c not in self.coord_to_node:
                     self.coord_to_node[c] = existing_name
 
+    def _anonymous_name(self, prefix: str, width: int) -> str:
+        counter = 'open' if prefix in ('MP_', 'NC_') else prefix
+        number = self._name_counters.get(counter, 0) + 1
+        while f'{prefix}{number:0{width}d}'.casefold() in self._reserved_names:
+            number += 1
+        self._name_counters[counter] = number
+        return f'{prefix}{number:0{width}d}'
+
     def _get_node_at(self, coord: Tuple[int,int]) -> str:
         """座標のノード名を取得"""
-        return self.coord_to_node.get(coord, f'?{coord}')
+        if coord not in self.coord_to_node:
+            self.coord_to_node[coord] = self._anonymous_name('NC_', 2)
+        return self.coord_to_node[coord]
 
     def _symbol_to_spice(self, sym: AscSymbol) -> Optional[str]:
         """シンボルをSPICEコンポーネント行に変換"""
@@ -1338,7 +1229,11 @@ class NetlistExtractor:
             return None
 
         terms = self.asc.get_component_terminals(sym)
-        if terms is None or len(terms) == 0:
+        if not terms:
+            import warnings
+
+            warnings.warn(f'No pin definition for LTspice symbol {sym.symbol_path or sym.symbol_type}',
+                          stacklevel=2)
             return None
 
         path = sym.symbol_path or sym.symbol_type
@@ -1346,7 +1241,7 @@ class NetlistExtractor:
         def default(attr):
             return AsyParser.get_symbol_attr(path, attr, self.asc.asy_search_dirs)
 
-        declared_prefix = default('Prefix').upper()
+        declared_prefix = (sym.prefix or default('Prefix')).upper()
         prefix = SYMBOL_TO_SPICE.get(sym.symbol_type, 'X')
         if declared_prefix[:1] in _SPICE_CLASS_LETTERS:
             prefix = declared_prefix[0]
@@ -1396,10 +1291,19 @@ class NetlistExtractor:
         value2 = sym.value2 or default('Value2')
         if prefix == 'X':
             spice_model = sym.spice_model or default('SpiceModel')
-            value = sym.spice_model or sym.value or spice_model or default('Value') or sym.symbol_type
+            value = sym.value or default('Value') or spice_model or sym.symbol_type
             if spice_model.casefold().endswith(('.lib', '.sub', '.cir', '.mod')):
                 value = value2 if value2 and value2 != '""' else sym.value or default('Value') or sym.symbol_type
                 value2 = ''
+            else:
+                if value2 == value:
+                    value2 = ''
+                if spice_model and '=' in value:
+                    value = f'{spice_model} {value}'
+                elif not spice_model and '=' in value:
+                    value = f'{sym.symbol_type} {value}'
+        elif prefix in ('V', 'I') and sym.spice_model:
+            value = f'{sym.spice_model} {sym.value}'.strip()
         extra = [value2, sym.spice_line or default('SpiceLine'),
                  sym.spice_line2 or default('SpiceLine2')]
         tail = [token for token in (value, *extra) if token and token != '""']
@@ -1413,12 +1317,9 @@ class NetlistExtractor:
             if asy_pins and terms:
                 # Build 8-slot array, fill connected pins by SpiceOrder
                 slots = ['0'] * 8
-                attached = {(flag.x, flag.y) for flag in self.asc.flags}
-                for wire in self.asc.wires:
-                    attached.update(((wire.x1, wire.y1), (wire.x2, wire.y2)))
                 for pin, term in zip((p for p in asy_pins if p.spice_order), terms):
                     idx = pin.spice_order - 1
-                    if 0 <= idx < 8 and term in attached:
+                    if 0 <= idx < 8 and term in self._attached:
                         slots[idx] = self._get_node_at(term)
                 model_name = (sym.spice_model
                               or AsyParser.get_spice_model(
@@ -1428,12 +1329,24 @@ class NetlistExtractor:
                 params = ' ' + ' '.join(item for item in (sym.value, *extra) if item and item != '""')
                 return f'{name} {" ".join(slots)} {model_name}{params}'.strip()
 
-        nodes = [self._get_node_at(term) for term in terms]
+        nodes = None
+        if prefix == 'X':
+            pins = AsyParser.find_and_parse(path, self.asc.asy_search_dirs) or ()
+            ordered = [pin.spice_order for pin in pins if pin.spice_order]
+            by_order = dict(zip(ordered, terms))
+            if ordered and len(by_order) == len(ordered):
+                nodes = [self._get_node_at(by_order[order]) if order in by_order
+                         else self._anonymous_name('MP_', 2)
+                         for order in range(1, max(ordered) + 1)]
+        if nodes is None:
+            nodes = [self._get_node_at(term) for term in terms]
         if sym.symbol_type in ('nmos', 'pmos') and len(nodes) == 3:
             model = value.split(maxsplit=1)[0] if value else ''
             vdmos = re.compile(rf'^\.model\s+{re.escape(model)}\s+VDMOS\b', re.I)
             if not any(vdmos.match(text.text.strip()) for text in self.asc.texts if text.is_directive):
                 nodes.append(nodes[-1])
+        if prefix == '@':
+            tail = [token for token in (sym.value, *extra) if token and token != '""']
         return ' '.join([name, *nodes, *tail])
 
 

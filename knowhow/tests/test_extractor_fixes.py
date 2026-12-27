@@ -77,12 +77,14 @@ FLAG 116 164 b
     assert "C§Y1" in netlist or "\nCY1 " in netlist
 
 
-def test_a_named_instance_keeps_a_prefix_not_x():
-    """An InstName starting with 'A' (LTspice special-function device)
-    must not be rewritten to 'X§A...'. Terminals resolve from nearby wire
-    endpoints, so this actually reaches the prefixing guard (no .asy
-    needed)."""
-    # Unknown symbol whose pins are estimated from the wires around it.
+def test_a_named_instance_keeps_a_prefix_not_x(tmp_path):
+    """Resolve an A-device from declared pins and emit its digital slots."""
+    (tmp_path / "sample.asy").write_text(
+        "Version 4\nSymbolType CELL\nSYMATTR Prefix A\nSYMATTR SpiceModel SAMPLE\n"
+        "PIN 0 0 LEFT 8\nPINATTR SpiceOrder 1\n"
+        "PIN 0 32 RIGHT 8\nPINATTR SpiceOrder 6\n",
+        encoding="utf-8",
+    )
     asc = """Version 4
 SHEET 1 880 680
 SYMBOL SpecialFunctions\\\\sample 100 100 R0
@@ -92,7 +94,7 @@ WIRE 100 132 240 132
 FLAG 240 100 in
 FLAG 240 132 out
 """
-    p = AscParser()
+    p = AscParser(asy_search_dirs=[tmp_path])
     p.parse_string(asc)
     sym = next(s for s in p.symbols if s.inst_name == "A1")
     ext = NetlistExtractor(p)
