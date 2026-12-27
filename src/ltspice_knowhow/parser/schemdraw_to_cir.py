@@ -128,7 +128,7 @@ def _unpacked(block: str) -> str:
 
 
 # A number, an expression, a function or a source's DC or AC part.
-_VALUE = re.compile(r'[-+.]?\d|\{|.*\(|(DC|AC)\s', re.IGNORECASE)
+_VALUE = re.compile(r'[-+.]?\d|\{|[^=]*\(|(DC|AC)\s', re.IGNORECASE)
 
 
 def _value_first(texts: List[str], prefix: str) -> bool:
@@ -168,26 +168,38 @@ def _is_part(element) -> bool:
     return type(element).__name__ in SCHEMDRAW_TO_SPICE or type(element).__name__ == 'PinBox'
 
 
+def _is_card(element, line: str) -> bool:
+    # On a source or a box, AC begins a value.
+    kind = SCHEMDRAW_TO_SPICE.get(type(element).__name__, '')
+    source = kind in ('V', 'I') or type(element).__name__ == 'PinBox'
+    return bool(_CARD.match(line) or not source and _AC_CARD.match(line))
+
+
 def _label_lines(element) -> List[str]:
     """The lines of an element's labels that may be cards."""
     lines = [line for text in _label_texts(element) for line in text.split('\n')]
     if type(element).__name__ in ('Label', 'Annotate'):
         return lines
-    return [line for line in lines if _CARD.match(line.strip())
-            or not _is_part(element) and _AC_CARD.match(line.strip())]
+    return [line for line in lines if _is_card(element, line.strip())]
 
 
 def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
     """The name and the value written on a part, in one label or in several."""
     prefix = SCHEMDRAW_TO_SPICE.get(type(element).__name__, '')
     texts = [line.strip() for text in _label_texts(element) for line in text.split('\n')]
-    texts = [text for text in texts if text and not _CARD.match(text)]
+    texts = [text for text in texts if text and not _is_card(element, text)]
     if len(texts) > 1:
         # Signs drawn at the ends of a source; then the name, wherever it stands.
         texts = [text for text in texts if text not in ('+', '-', '\u2212', '\u2013', '\u2022')]
         named = [text for text in texts
                  if prefix and re.match(prefix + r'[^\s=(){},]*$', text, re.IGNORECASE)]
-        if named and len(texts) > 1 and _value_first(texts, prefix):
+        # A later text such as R2 is the name; one without a number may be a model.
+        numbered = [text for text in named if text[-1].isdigit()]
+        if texts and not texts[0].upper().startswith(prefix or ' ') and numbered:
+            named = numbered
+        elif len(texts) < 2 or not _value_first(texts, prefix):
+            named = []
+        if named:
             texts.remove(named[0])
             texts.insert(0, named[0])
     if not texts:
@@ -547,7 +559,7 @@ class SchemdrawToCir:
                     cards.append((bare, True))
                     continue
                 if drawn and kind != '.' and not text.startswith(('CARD:', 'SPICELINE:', 'DIRECTIVE:')):
-                    values.append((len(cards), f" {' '.join(words)} "))
+                    values.append((len(cards), f" {' '.join(text.split(';')[0].split())} "))
                 if text.startswith(('CARD:', 'SPICELINE:')) and not word:
                     self.complete |= hidden
                     prefix, card = text.split(':', 1)
@@ -564,7 +576,7 @@ class SchemdrawToCir:
                     cards.append((_unpacked(text) if text.lower().startswith('.subckt') else text, False))
         if self.complete:
             # What a generated script writes on a part is a piece of its card.
-            whole = [f" {' '.join(card.split())} " for i, (card, _) in enumerate(cards)
+            whole = [f" {' '.join(card.split(';')[0].split())} " for i, (card, _) in enumerate(cards)
                      if i not in {index for index, _ in values}]
             shown = {index for index, text in values if any(text in card and text != card for card in whole)}
             cards = [card for i, card in enumerate(cards) if i not in shown]

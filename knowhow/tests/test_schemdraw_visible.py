@@ -332,3 +332,19 @@ def test_a_card_on_a_wire_is_not_a_piece_of_another() -> None:
         for card in cards[2:]:
             d.add(elm.Line().at((9, 0)).right().label(card))
     assert schemdraw_to_cir(d).splitlines()[1:] == cards + [".end"]
+
+
+@pytest.mark.parametrize("part, labels, cards", [
+    ("Diode", ["BAT54", "D2"], ["D2 1 0 BAT54"]), ("Diode", ["D2", "BAT54"], ["D2 1 0 BAT54"]),
+    ("Resistor", ["100", "tc={abs(-0.1)}", "R2"], ["R2 1 0 100 tc={abs(-0.1)}"]),
+    ("Resistor", ["100", "tc={abs(-0.1)}"], ["R1 1 0 100 tc={abs(-0.1)}"]),
+    ("SourceV", ["5", "PULSE(0 1 0 1n 1n 1m 2m)", "V7"], ["V7 0 1 5 PULSE(0 1 0 1n 1n 1m 2m)"]),
+    ("Resistor", ["R1", "1k", "AC a 0 0 0 0 b 0 0 BUF"], ["R1 1 0 1k", "AC a 0 0 0 0 b 0 0 BUF"])])
+def test_labels_in_any_order_give_the_same_part(part, labels, cards) -> None:
+    assert _by_hand(parts=[(part, labels)]) == cards + [".end"]
+
+
+def test_a_comment_does_not_hide_a_card_on_a_part() -> None:
+    lines = _by_hand("SPICELINE:L1 a 0 1m ; K1 L1 L2 .9", "SPICELINE:L2 b 0 1m", hidden=True,
+                     parts=[("Inductor2", ["L1", "1m", "K1 L1 L2 .9"])])
+    assert "K1 L1 L2 .9" in lines
