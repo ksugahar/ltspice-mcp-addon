@@ -86,6 +86,8 @@ class CirToSchemdraw:
     def _generate(self, name: str) -> str:
         self.lines = []
         self._emit_header(name)
+        self.lines.extend(f'# {line.strip()}' for line in self._text.splitlines()
+                          if line.lstrip().startswith('* WARNING:'))
         self.lines.extend(self._laid_out())
         self._emit_footer(name)
         return '\n'.join(self.lines)

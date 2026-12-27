@@ -46,6 +46,11 @@ def component_pins(comp: Component) -> List[str]:
     return [n for n in nodes if n]
 
 
+def _spice_words(line):
+    """Split on whitespace outside quoted SPICE arguments."""
+    return re.findall(r"""(?:[^\s"']|"[^"]*"|'[^']*')+""", line)
+
+
 def _graph(netlist: str):
     parser = NetlistParser().parse_string(netlist)
     models = AscGenerator._local_model_types(parser)
@@ -53,6 +58,8 @@ def _graph(netlist: str):
     unsupported = [line for _, line in parser.unparsed_lines if line[:1].upper() != 'W']
     if parser.discarded_device_title:
         unsupported.append('ambiguous title')
+    unsupported.extend(line.strip() for line in netlist.splitlines()
+                       if line.lstrip().startswith('* WARNING:') and 'missing' in line.casefold())
     definitions = []
     for comp in parser.components:
         kind = comp.name[0].upper()
@@ -63,7 +70,7 @@ def _graph(netlist: str):
                 or (kind in 'RCL' and re.match(r'(?:r|c|l|q|flux)\s*=', payload, re.I))):
             unsupported.append(comp.name)
         pins = component_pins(comp)
-        words = comp.raw_line.split()
+        words = _spice_words(comp.raw_line)
         if kind == 'Q' and len(words) >= 6:
             fifth, sixth = words[4:6]
             model_types = {'npn', 'pnp', 'lateralnpn', 'lateralpnp'}
@@ -81,6 +88,8 @@ def _graph(netlist: str):
                 pins = pins[:3]
             else:
                 unsupported.append(f'{comp.name}: ambiguous BJT model or substrate')
+        if kind == 'Q' and len(pins) == 3:
+            pins.append('0')
         if kind == 'J' and len(words) >= 6:
             fifth, sixth = words[4:6]
             if fifth.casefold() in models or sixth.casefold() == 'off' or '=' in sixth:
@@ -91,11 +100,19 @@ def _graph(netlist: str):
                 unsupported.append(comp.name)
         if kind == 'M':
             if len(words) >= 5 and models.get(words[4].casefold(), '').startswith('vdmos'):
+                if len(words) >= 6 and models.get(words[5].casefold()) in {'nmos', 'pmos'}:
+                    unsupported.append(f'{comp.name}: ambiguous MOSFET model or bulk node')
                 pins = pins[:3]
             elif len(words) < 6 or '=' in words[5] or words[5].casefold() == 'off':
                 unsupported.append(comp.name)
         # A different model or override may change the wiring inside an X call.
-        role = (kind, re.sub(r'\s*=\s*', '=', ' '.join(words[1 + len(pins):])).casefold()) if kind == 'X' else kind
+        role = kind
+        if kind == 'X':
+            tail = comp.raw_line.split(maxsplit=1 + len(pins))[-1]
+            segments = re.split(r"""("[^"]*"|'[^']*')""", tail)
+            for i in range(0, len(segments), 2):
+                segments[i] = re.sub(r'\s*=\s*', '=', segments[i]).casefold()
+            role = (kind, tuple(_spice_words(''.join(segments))))
         devices.append((comp.name, role, pins, controller,
                         comp.comp_type in _SYMMETRIC_TYPES))
     for directive in parser.directives:
@@ -115,7 +132,10 @@ def _graph(netlist: str):
         elif directive_keyword(directive.text) == '.subckt':
             if any(directive_keyword(line) == '.if' for line in _decode_directive(directive.text).splitlines()):
                 unsupported.append(f'{directive.text.split()[1]}: unresolved nested condition')
-            definitions.append(tuple(tuple(line.split()) for line in _decode_directive(directive.text).splitlines()
+            for line in _decode_directive(directive.text).splitlines()[1:]:
+                if re.match(r'^Q\S*\s', line, re.I) and len(_spice_words(line)) == 5:
+                    unsupported.append(f'{_spice_words(line)[0]}: implicit BJT substrate in subcircuit')
+            definitions.append(tuple(tuple(_spice_words(line)) for line in _decode_directive(directive.text).splitlines()
                                      if line and not line.startswith('*')))
         elif (not name.startswith('.') or directive_keyword(directive.text) in {'.if', '.global', '.connect', '.alias'}
               or directive.scoped):

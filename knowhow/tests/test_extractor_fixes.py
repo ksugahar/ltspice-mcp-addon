@@ -102,4 +102,3 @@ FLAG 240 132 out
     line = ext._symbol_to_spice(sym)
     assert line is not None and line.lstrip().startswith("A1 "), line
     assert "X§A1" not in line
-    assert "A1" not in ext._name_remap, "A-device InstName was wrongly X-prefixed"

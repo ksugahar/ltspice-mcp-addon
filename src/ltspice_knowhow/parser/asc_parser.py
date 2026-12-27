@@ -315,6 +315,7 @@ class AscSymbol:
     prefix: str = ''
     windows: List[str] = field(default_factory=list)
     symbol_path: str = ''  # full path from SYMBOL line (e.g. 'Opamps\\opamp')
+    overrides: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -512,17 +513,6 @@ SYMBOL_TO_SPICE = {
     'universalopamp4': 'U', 'universalopamp5': 'U',
     'lt1001': 'U', 'lt1001a': 'U', 'lt1028': 'U', 'lt1028a': 'U',
 }
-
-# Zero-ohm "short" symbols: net-ties whose two pins LTspice merges into a
-# single node, dropping the symbol from the netlist. The extractor unions
-# their pins (see _build_net_groups) and emits no component for them.
-_SHORT_SYMBOLS = {'jumper'}
-
-# Single-letter SPICE element classes we accept from a symbol's
-# ``SYMATTR Prefix`` when the symbol is not in the hardcoded SYMBOL_TO_SPICE
-# map. Excludes A/K/U (special-function / coupling / opamp) which have their
-# own dedicated handling.
-_SPICE_CLASS_LETTERS = set('RCLVIDQMJEFGHBASTOX&@')
 
 
 # =============================================================================
@@ -796,6 +786,7 @@ class AscParser:
     def parse_file(self, filepath: str) -> 'AscParser':
         """ファイルからASCをパース"""
         path = Path(filepath)
+        self.source_path = path.resolve()
         self.source_dir = path.parent
         # Add source directory to .asy search path
         if self.source_dir not in self.asy_search_dirs:
@@ -813,6 +804,7 @@ class AscParser:
         self.flags = []
         self.symbols = []
         self.texts = []
+        self.ports = []
 
         lines = text.split('\n')
         current_symbol: Optional[AscSymbol] = None
@@ -847,6 +839,10 @@ class AscParser:
                         name=' '.join(parts[3:])
                     ))
 
+            elif line.startswith('IOPIN '):
+                _, x, y, *_ = line.split()
+                self.ports.append((int(x), int(y)))
+
             elif line.startswith('SYMBOL '):
                 # 前のシンボルを確定
                 if current_symbol:
@@ -873,6 +869,7 @@ class AscParser:
                 attr_name = parts[1] if len(parts) > 1 else ''
                 attr_value = parts[2] if len(parts) > 2 else ''
 
+                current_symbol.overrides[attr_name] = attr_value
                 if attr_name == 'InstName':
                     current_symbol.inst_name = attr_value
                 elif attr_name == 'Prefix':
@@ -916,6 +913,32 @@ class AscParser:
             self.symbols.append(current_symbol)
 
         return self
+
+    def resolve_symbol(self, sym):
+        """Read the selected symbol once and overlay the sheet attributes."""
+        source = AsyParser.symbol_text(sym.symbol_path or sym.symbol_type, self.asy_search_dirs)
+        attributes = {}
+        block = False
+        for line in source.splitlines():
+            fields = line.split(maxsplit=2)
+            if len(fields) == 3 and fields[0] == 'SYMATTR':
+                attributes[fields[1]] = fields[2]
+            elif fields == ['SymbolType', 'BLOCK']:
+                block = True
+        original_prefix = attributes.get('Prefix', '')
+        for key, value in sym.overrides.items():
+            attributes[key] = value
+        prefix = attributes.get('Prefix', '' if source else SYMBOL_TO_SPICE.get(sym.symbol_type, 'X'))
+        pins = AsyParser.parse_asy_text(source) or []
+        pins = [pin for pin in pins if pin.spice_order] or pins
+        if source:
+            terms = tuple(
+                (sym.x + x, sym.y + y)
+                for x, y in (AsyParser._transform_point(pin.x, pin.y, sym.rotation) for pin in pins)
+            )
+        else:
+            terms = self.get_component_terminals(sym)
+        return (prefix.upper()[:1] or 'X', attributes, pins, terms, block and not original_prefix, original_prefix)
 
     def get_component_terminals(self, sym: AscSymbol) -> Optional[Tuple[Tuple[int,int], ...]]:
         """シンボルの端子座標を計算（4端子、2端子、3端子、5端子、.asy、または推定）"""
@@ -977,12 +1000,15 @@ class NetlistExtractor:
     繋がっているかを特定し、SPICEネットリストを生成する。
     """
 
-    def __init__(self, asc: AscParser):
+    def __init__(self, asc: AscParser, hierarchy=None, definitions=None):
         self.asc = asc
         # 座標 → ノード名のマッピング
         self.coord_to_node: Dict[Tuple[int,int], str] = {}
-        # InstName → SPICE name rename map (for fixing K-statements etc.)
-        self._name_remap: Dict[str, str] = {}
+        self.resolved = {id(sym): asc.resolve_symbol(sym) for sym in asc.symbols}
+        self.libraries = {}
+        self.hierarchy = hierarchy if hierarchy is not None else {}
+        self.top_level = definitions is None
+        self.definitions = [] if definitions is None else definitions
 
     def extract(self) -> str:
         """SPICEネットリストを生成"""
@@ -997,6 +1023,8 @@ class NetlistExtractor:
             for flag in self.asc.flags:
                 if (flag.x, flag.y) in group:
                     labels.setdefault(flag.name.casefold(), flag.name)
+            if group & self._wired and any('[' in label and ':' in label for label in labels):
+                self.notes.append('unsupported bus wiring: ' + ', '.join(labels.values()))
             if len(labels) > 1:
                 self.notes.append('one net carries several labels, and LTspice may keep another one: '
                                   + ', '.join(labels.values()))
@@ -1048,15 +1076,36 @@ class NetlistExtractor:
                 lines.append(f'* @sym={sym.symbol_type}')
             name, body = spice_line.split(maxsplit=1)
             array = re.fullmatch(r'(.*)\[(\d+):(\d+)\]', name)
+            prefix, _, pins, terms, _, _ = self.resolved[id(sym)]
+            node_count = len(terms)
+            if prefix == 'A' and pins:
+                node_count = 8
+            elif prefix == 'X' and pins:
+                node_count = max(node_count, max(pin.spice_order for pin in pins))
+
+            fields = body.split(maxsplit=node_count)
+            nodes = fields[:node_count]
+            buses = [self._range(node) for node in nodes]
+            if any(not bus and '[' in node and (array or ':' in node)
+                   for node, bus in zip(nodes, buses)):
+                self.notes.append(f'{name}: unsupported bus tap or range')
             if array:
                 stem, first, last = array.groups()
                 start, end = int(first), int(last)
                 step = 1 if start <= end else -1
-                lines.extend(f'{stem}[{index}] {body}' for index in range(start, end + step, step))
+                indices = range(start, end + step, step)
+                if any(bus and len(bus[1]) != len(indices) for bus in buses):
+                    self.notes.append(f'{name}: unsupported bus width mismatch')
+                for slot, index in enumerate(indices):
+                    instance = fields.copy()
+                    for pin, bus in enumerate(buses):
+                        if bus and len(bus[1]) == len(indices):
+                            instance[pin] = f'{bus[0]}[{bus[1][slot]}]'
+                    lines.append(f'{stem}[{index}] {" ".join(instance)}')
             else:
+                if any(buses):
+                    self.notes.append(f'{name}: bus range on a scalar instance')
                 lines.append(spice_line)
-
-        lines[1:1] = [f'* WARNING: {" ".join(note.split())}' for note in self.notes]
 
         # Step 5: ディレクティブ (Improvement B & E)
         # TEXT directives in .asc use literal \n as line separator.
@@ -1070,9 +1119,6 @@ class NetlistExtractor:
                 for sub in sub_lines:
                     sub = sub.strip()
                     if sub:
-                        # Apply name remap to K-statements and other directives
-                        # that reference component names
-                        sub = self._apply_name_remap(sub)
                         lines.append(sub)
             elif text.text.strip().startswith('.'):
                 # Non-directive TEXT that looks like a SPICE directive
@@ -1081,29 +1127,62 @@ class NetlistExtractor:
                 for sub in sub_lines:
                     sub = sub.strip()
                     if sub and sub.startswith('.'):
-                        sub = self._apply_name_remap(sub)
                         lines.append(sub)
 
+            elif text.text.startswith(';* WARNING:'):
+                lines.append(_decode_directive(text.text[1:]))
+
+        for library in self.libraries.values():
+            card = f'.lib {library}'
+            if card.casefold() not in {line.casefold() for line in lines}:
+                lines.append(card)
+        if self.top_level:
+            lines.extend(self.definitions)
+        lines[1:1] = [f'* WARNING: {note}' for note in self.notes]
         lines.append('.end')
         return '\n'.join(lines)
 
-    def _apply_name_remap(self, line: str) -> str:
-        """Apply InstName→SPICE name remap to directive lines (e.g. K-statements).
+    @staticmethod
+    def _range(node):
+        match = re.fullmatch(r'(.+)\[(\d+):(\d+)\]', node)
+        if match:
+            base, first, last = match.groups()
+            start, end = int(first), int(last)
+            step = 1 if start <= end else -1
+            return base, range(start, end + step, step)
+        return None
 
-        The regex uses a negative lookbehind for `§` so an already-prefixed
-        token (e.g. `X§Q1` inside a `.subckt` body line emitted earlier by
-        this same extractor) is not re-prefixed into `X§X§Q1` on a second
-        pass through the pipeline.
-        """
-        if not self._name_remap or re.match(r'^K\S*\s', line, re.I):
-            return line
-        for old_name, new_name in self._name_remap.items():
-            # `(?<!§)` blocks the match if the candidate is already
-            # preceded by the rename separator. `\b` keeps the original
-            # word-boundary safety.
-            line = re.sub(r'(?<!§)\b' + re.escape(old_name) + r'\b',
-                          new_name, line)
-        return line
+    def _add_block(self, sym, pins):
+        name = sym.symbol_type
+        relative = Path((sym.symbol_path or name).replace(chr(92), '/')).with_suffix('.asc')
+        child = next((Path(root) / candidate
+                      for root in self.asc.asy_search_dirs
+                      for candidate in dict.fromkeys((relative, Path(relative.name)))
+                      if (Path(root) / candidate).is_file()), None)
+        if child is None:
+            self.notes.append(f'Block {name}: child sheet is missing')
+            return
+        child = child.resolve()
+        key = name.casefold()
+        if key in self.hierarchy:
+            previous, complete = self.hierarchy[key]
+            if previous != child or not complete:
+                self.notes.append(f'Block {name}: conflicting or recursive child sheet')
+            return
+        if child == getattr(self.asc, 'source_path', None):
+            self.notes.append(f'Block {name}: recursive child sheet')
+            return
+        sheet = AscParser(self.asc.asy_search_dirs).parse_file(str(child))
+        port_names = {flag.name.casefold() for flag in sheet.flags
+                      if (flag.x, flag.y) in sheet.ports}
+        names = [pin.name for pin in pins]
+        if len(names) != len(port_names) or {name.casefold() for name in names} != port_names:
+            self.notes.append(f'Block {name}: child sheet ports do not match the symbol')
+            return
+        self.hierarchy[key] = (child, False)
+        body = NetlistExtractor(sheet, self.hierarchy, self.definitions).extract().splitlines()[1:-1]
+        self.hierarchy[key] = (child, True)
+        self.definitions.extend([f'.subckt {name} {" ".join(names)}', *body, f'.ends {name}'])
 
     def _build_net_groups(self) -> List[Set[Tuple[int,int]]]:
         """Join exact contacts represented by schematic records."""
@@ -1111,7 +1190,7 @@ class NetlistExtractor:
 
         pin_counts = Counter(
             pin for sym in self.asc.symbols
-            for pin in self.asc.get_component_terminals(sym) or ()
+            for pin in self.resolved[id(sym)][3] or ()
         )
         self._attached = {pin for pin, count in pin_counts.items() if count > 1}
         self._attached.update((flag.x, flag.y) for flag in self.asc.flags)
@@ -1155,8 +1234,8 @@ class NetlistExtractor:
         # LTspice's own netlister, which merges the nodes and drops the
         # jumper entirely (the component is suppressed in _symbol_to_spice).
         for sym in self.asc.symbols:
-            if (sym.symbol_type or '').lower() in _SHORT_SYMBOLS:
-                terms = self.asc.get_component_terminals(sym)
+            if self.resolved[id(sym)][0] == 'J' and len(self.resolved[id(sym)][3] or ()) == 2:
+                terms = self.resolved[id(sym)][3]
                 if terms and len(terms) >= 2:
                     for t in terms[1:]:
                         union(terms[0], t)
@@ -1172,17 +1251,9 @@ class NetlistExtractor:
     @staticmethod
     def _point_on_wire(px: int, py: int, w: AscWire) -> bool:
         """点(px,py)がワイヤw上にあるかチェック（端点含む）"""
-        # 水平ワイヤ
-        if w.y1 == w.y2 == py:
-            min_x = min(w.x1, w.x2)
-            max_x = max(w.x1, w.x2)
-            return min_x <= px <= max_x
-        # 垂直ワイヤ
-        if w.x1 == w.x2 == px:
-            min_y = min(w.y1, w.y2)
-            max_y = max(w.y1, w.y2)
-            return min_y <= py <= max_y
-        return False
+        return (min(w.x1, w.x2) <= px <= max(w.x1, w.x2)
+                and min(w.y1, w.y2) <= py <= max(w.y1, w.y2)
+                and (px - w.x1) * (w.y2 - w.y1) == (py - w.y1) * (w.x2 - w.x1))
 
     def _assign_flag_names(self, net_groups: List[Set[Tuple[int,int]]]):
         """FLAGの位置からノード名を割り当て"""
@@ -1239,10 +1310,10 @@ class NetlistExtractor:
         # Jumper / net-tie symbols are shorts, not components — their pins
         # were already merged in _build_net_groups. Emit nothing (matches
         # LTspice, which drops the jumper from the netlist).
-        if (sym.symbol_type or '').lower() in _SHORT_SYMBOLS:
+        if self.resolved[id(sym)][0] == 'J' and len(self.resolved[id(sym)][3] or ()) == 2:
             return None
 
-        terms = self.asc.get_component_terminals(sym)
+        terms = self.resolved[id(sym)][3]
         if not terms:
             import warnings
 
@@ -1251,64 +1322,33 @@ class NetlistExtractor:
             self.notes.append(f'{note}: {sym.inst_name or "?"} is missing from this netlist')
             return None
 
-        path = sym.symbol_path or sym.symbol_type
+        prefix, attributes, pins, terms, block, original_prefix = self.resolved[id(sym)]
 
         def default(attr):
-            return AsyParser.get_symbol_attr(path, attr, self.asc.asy_search_dirs)
-
-        declared_prefix = (sym.prefix or default('Prefix')).upper()
-        prefix = SYMBOL_TO_SPICE.get(sym.symbol_type, 'X')
-        if declared_prefix[:1] in _SPICE_CLASS_LETTERS:
-            prefix = declared_prefix[0]
+            return attributes.get(attr, '')
 
         name = sym.inst_name or f'{prefix}?'
-        # Fix prefix mismatch: InstName's first letter disagrees with symbol's
-        # SPICE prefix. e.g., ind2 symbol with InstName "T3a" → "L§T3a",
-        # NJF symbol with InstName "Q1" → "J§Q1", nmos symbol with InstName
-        # "Q1" → "M§Q1".
-        # Use "§" (U+00A7) as the separator to match LTspice's own canonical
-        # output (e.g. `M§Q1` appears verbatim in LTspice-generated .net files).
-        # Earlier revisions used "_" which broke the round-trip with LTspice's
-        # native simulator: probes/measurements that referenced the original
-        # name lost track. The § form is what `LTspice.exe -netlist X.asc`
-        # writes when InstName/symbol-prefix disagree.
-        # Prefix-fix when InstName's first letter does not match the symbol's
-        # SPICE prefix. Examples:
-        #   ind2 symbol  + InstName "T3a"  → "L§T3a"  (T is another SPICE prefix)
-        #   res  symbol  + InstName "NTC"  → "R§NTC"  (N is not a SPICE prefix
-        #                                              for res, but LTspice still
-        #                                              prefix-fixes user-given
-        #                                              names that disagree)
-        # The earlier "name[0] in _SPICE_PREFIXES" gate missed the second case
-        # and silently dropped the component on the netlist->asc round-trip.
-        if (prefix and prefix != 'X'
-                and name and len(name) >= 2
-                and name[0].isalpha()
-                and name[0].upper() != prefix.upper()):
-            new_name = f'{prefix}§{name}'
-            self._name_remap[name] = new_name
-            name = new_name
-        # Unknown vendor symbol → X-prefix (subcircuit invocation). Preserves
-        # the symbol type as the model name so the round-trip can re-emit it.
-        # Exception: an InstName starting with 'A' is an LTspice special-
-        # function device (sample&hold, varistor, phase detector, ...). It
-        # must keep its 'A' prefix so the A-element path below emits a real
-        # `A<n> ...` line — the same form LTspice's own netlister produces.
-        # Prefixing it to `X§A1` mis-emits it as a generic subcircuit and
-        # silently inflates the component count.
-        elif (prefix == 'X'
-                and name and name[0].isalpha()
-                and name[0].upper() not in ('X', 'A')):
-            new_name = f'X§{name}'
-            self._name_remap[name] = new_name
-            name = new_name
-        value = sym.value or sym.spice_model or default('Value') or default('SpiceModel')
-        value2 = sym.value2 or default('Value2')
-        if prefix == 'X':
-            spice_model = sym.spice_model or default('SpiceModel')
+        if block or name[0].upper() != prefix:
+            name = f'{prefix}§{name}'
+        elif prefix == 'X' and sym.prefix and original_prefix.upper() != 'X':
+            name = f'X§{name}'
+        spice_model = default('SpiceModel')
+        model_file = spice_model.casefold().endswith(('.lib', '.sub', '.cir', '.mod'))
+        library = default('ModelFile') or (spice_model if model_file else '')
+        if library:
+            self.libraries.setdefault(library.casefold(), library)
+        value = default('Value') or spice_model
+        value2 = default('Value2')
+        if block:
+            self._add_block(sym, pins)
+            params = ' '.join(part for part in (sym.value, sym.spice_line, sym.spice_line2)
+                              if '=' in part)
+            value = sym.symbol_type + (f' params: {params}' if params else '')
+            value2 = ''
+        if prefix == 'X' and not block:
             value = sym.value or default('Value') or spice_model or sym.symbol_type
             if spice_model.casefold().endswith(('.lib', '.sub', '.cir', '.mod')):
-                value = value2 if value2 and value2 != '""' else sym.value or default('Value') or sym.symbol_type
+                value = value2 if value2 and value2 != '""' else default('Value') or sym.symbol_type
                 value2 = ''
             else:
                 if value2 == value:
@@ -1319,34 +1359,23 @@ class NetlistExtractor:
                     value = f'{sym.symbol_type} {value}'
         elif prefix in ('V', 'I') and sym.spice_model:
             value = f'{sym.spice_model} {sym.value}'.strip()
-        extra = [value2, sym.spice_line or default('SpiceLine'),
-                 sym.spice_line2 or default('SpiceLine2')]
+        extra = [value2, default('SpiceLine'), default('SpiceLine2')]
+        if prefix == 'X':
+            extra = [] if block else [value2, *(item for item in extra[1:] if '=' in item)]
         tail = [token for token in (value, *extra) if token and token != '""']
 
         # A-element (digital/special function): 8-slot pin format
-        if name and name[0].upper() == 'A':
-            asy_pins = AsyParser.find_and_parse(
-                sym.symbol_path or sym.symbol_type,
-                search_dirs=self.asc.asy_search_dirs if self.asc.asy_search_dirs else None
-            )
-            if asy_pins and terms:
-                # Build 8-slot array, fill connected pins by SpiceOrder
-                slots = ['0'] * 8
-                for pin, term in zip((p for p in asy_pins if p.spice_order), terms):
-                    idx = pin.spice_order - 1
-                    if 0 <= idx < 8 and term in self._attached:
-                        slots[idx] = self._get_node_at(term)
-                model_name = (sym.spice_model
-                              or AsyParser.get_spice_model(
-                                  sym.symbol_path or sym.symbol_type,
-                                  self.asc.asy_search_dirs)
-                              or sym.symbol_type.upper())
-                params = ' ' + ' '.join(item for item in (sym.value, *extra) if item and item != '""')
-                return f'{name} {" ".join(slots)} {model_name}{params}'.strip()
+        if prefix == 'A' and pins:
+            slots = ['0'] * 8
+            for pin, term in zip(pins, terms):
+                if 1 <= pin.spice_order <= 8 and term in self._attached:
+                    slots[pin.spice_order - 1] = self._get_node_at(term)
+            model_name = spice_model or default('Value') or sym.symbol_type.upper()
+            params = [item for item in (sym.value, *extra) if item and item != '""']
+            return ' '.join([name, *slots, model_name, *params])
 
         nodes = None
         if prefix == 'X':
-            pins = AsyParser.find_and_parse(path, self.asc.asy_search_dirs) or ()
             ordered = [pin.spice_order for pin in pins if pin.spice_order]
             by_order = dict(zip(ordered, terms))
             if ordered and len(by_order) == len(ordered):
@@ -1355,7 +1384,7 @@ class NetlistExtractor:
                          for order in range(1, max(ordered) + 1)]
         if nodes is None:
             nodes = [self._get_node_at(term) for term in terms]
-        if sym.symbol_type in ('nmos', 'pmos') and len(nodes) == 3:
+        if prefix == 'M' and len(nodes) == 3:
             model = value.split(maxsplit=1)[0] if value else ''
             vdmos = re.compile(rf'^\.model\s+{re.escape(model)}\s+VDMOS\b', re.I)
             if not any(vdmos.match(text.text.strip()) for text in self.asc.texts if text.is_directive):

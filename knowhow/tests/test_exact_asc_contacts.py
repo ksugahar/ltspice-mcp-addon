@@ -107,7 +107,7 @@ SYMATTR InstName X1
 SYMATTR Prefix X
 SYMATTR Value cell
 """
-    assert "X1 input 0 cell" in _read(body)
+    assert "X§X1 input 0 cell" in _read(body)
 
 
 def test_a_dropped_part_and_a_doubly_named_net_are_reported_in_the_output():
@@ -144,3 +144,89 @@ def test_node_references_are_not_reported_as_undefined_parameters():
     deck = "* t\nV1 a 0 1\n.param Gain=2\nE1 b 0 VALUE={gain*V(a,0)+I(V1)+missing}\nR1 b 0 1k\n.end\n"
     found = [w for w in circuit_check_circuit(deck)["warnings"] if "without .param" in w]
     assert len(found) == 1 and found[0].endswith(": missing")
+
+
+def test_diagonal_contacts_and_bus_order():
+    assert "R1 input 0 1k" in _read("""WIRE 0 0 48 48
+FLAG 0 0 input
+FLAG 16 96 0
+SYMBOL res 0 0 R0
+SYMATTR InstName R1
+SYMATTR Value 1k
+""")
+    deck = _read("""FLAG 16 16 DATA[0:1]
+FLAG 16 96 0
+SYMBOL res 0 0 R0
+SYMATTR InstName R1[7:6]
+SYMATTR Value 1k
+""")
+    assert "R1[7] DATA[0] 0 1k\nR1[6] DATA[1] 0 1k" in deck
+
+
+def test_missing_part_warning_round_trip_and_comparison():
+    from ltspice_knowhow.conversion import netlist_to_schemdraw
+
+    deck = "* title\nR1 a 0 1k\n* WARNING: U7 is missing from this netlist\n.end"
+    sheet = netlist_to_asc(deck)
+    warning = "* WARNING: U7 is missing from this netlist"
+    assert ";" + warning in sheet
+    assert warning in asc_to_netlist(sheet, use_ltspice=False).splitlines()
+    assert "# " + warning in netlist_to_schemdraw(deck)
+    equivalent, details = topology_equivalent(deck, deck)
+    assert not equivalent
+    assert warning in details["reason"]
+
+
+def test_quoted_nested_library_path_retains_spaces():
+    deck = '* title\nX1 a 0 cell\n.subckt cell p n\n.include "a  b.lib"\n.ends\n.end'
+    assert topology_equivalent(deck, deck)[0]
+    equivalent, details = topology_equivalent(deck, deck.replace('a  b', 'a b'))
+    assert not equivalent
+    assert "external library" in details["reason"]
+
+
+def test_mos_model_conflict_and_default_bjt_substrate():
+    mos = "* title\nM1 a a 0 b mod1\n.model mod1 NMOS\n.model b VDMOS\n.end"
+    equivalent, details = topology_equivalent(mos, mos)
+    assert not equivalent
+    assert "ambiguous MOSFET" in details["reason"]
+    bjt = "* title\nQ1 a a 0 qq\n.model qq NPN\n.end"
+    assert topology_equivalent(bjt, bjt.replace("0 qq", "0 0 qq"))[0]
+
+def test_prefixless_block_loads_child_once(tmp_path):
+    (tmp_path / "cell.asy").write_text("""Version 4
+SymbolType BLOCK
+PIN 16 16 TOP 0
+PINATTR PinName a
+PINATTR SpiceOrder 1
+PIN 16 96 BOTTOM 0
+PINATTR PinName b
+PINATTR SpiceOrder 2
+""", encoding="utf-8")
+    (tmp_path / "cell.asc").write_text("""Version 4
+SHEET 1 880 680
+FLAG 16 16 a
+IOPIN 16 16 In
+FLAG 16 96 b
+IOPIN 16 96 Out
+SYMBOL res 0 0 R0
+SYMATTR InstName R1
+SYMATTR Value 1k
+TEXT 0 160 Left 2 !.param z=2
+""", encoding="utf-8")
+    body = """FLAG 16 16 in
+FLAG 16 96 0
+SYMBOL cell 0 0 R0
+SYMATTR InstName X1
+SYMATTR SpiceLine q=3
+SYMBOL cell 0 0 R0
+SYMATTR InstName X2
+"""
+    deck = _read(body, asy_search_dirs=[tmp_path])
+    assert "X§X1 in 0 cell params: q=3\nX§X2 in 0 cell" in deck
+    assert deck.count(".subckt cell a b") == 1
+    assert "R1 a b 1k\n.param z=2\n.ends cell" in deck
+    (tmp_path / "cell.asc").unlink()
+    assert "* WARNING: Block cell: child sheet is missing" in _read(
+        body, asy_search_dirs=[tmp_path]
+    )

@@ -257,6 +257,7 @@ class NetlistParser:
         lines = self._joined(lines)
         self.components = []
         self.directives = []
+        self.warning_comments = []
         self.title = ''
         # Lines the parser could not classify (unknown prefix or malformed).
         # Kept as (1-based line number, original text) for B4 lint reporting.
@@ -278,6 +279,9 @@ class NetlistParser:
                 scopes.setdefault('.' + key[4:], key)
         for i, line in enumerate(lines):
             line = line.strip()
+            if line.startswith('* WARNING:') and not closing:
+                self.warning_comments.append((i, line))
+                continue
             if i == 0:
                 if self.title_mode == 'deck' or (
                     self.title_mode == 'guess' and _is_title(lines)
@@ -1514,7 +1518,7 @@ class AscGenerator:
 
         directive_y = sheet_height - 100
         for i, text in enumerate(self._directive_texts(placed, parser)):
-            self.lines.append(f'TEXT 0 {directive_y + i * 32} Left 2 !{text}')
+            self.lines.append(f'TEXT 0 {directive_y + i * 32} Left 2 {text}')
 
         # A文ディレクティブのノード名にFLAGを追加
         # (A文はコンポーネントとして配置されないため、ノードが未登録の場合がある)
@@ -1903,6 +1907,8 @@ class AscGenerator:
                  if self._is_raw_directive_component(pc.component)]
         texts += [(d.line_index, d.text if d.scoped else _encode_directive(d.text)) for d in parser.directives
                   if d.text and id(d) not in excluded]
+        texts = [(index, '!' + text) for index, text in texts]
+        texts.extend((index, ';' + _encode_directive(text)) for index, text in parser.warning_comments)
         return [text for _, text in sorted(texts)]
 
     def _readable_sheet(self, placed: List[PlacedComponent],
@@ -1981,8 +1987,6 @@ class AscGenerator:
             lines += at.windows + attributes
         left, _top, right, bottom = sheet.bounds
         texts = self._directive_texts(placed, parser, gates)
-        # A symbol does not show these parameters.
-        texts = ['!' + text for text in texts]
         for pc in drawn:
             own = self._own_subcircuits.get(id(pc.component))
             found = self._universal_opamps.get(id(pc.component)) or (
