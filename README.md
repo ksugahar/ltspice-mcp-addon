@@ -71,9 +71,10 @@ exists. A folder includes its subfolders, but not what links and junctions in
 it point to.
 
 A sheet counts as UTF-8 when all of it is valid UTF-8. 8-bit text that is
-neither that nor Latin-1, such as Shift-JIS, is reported and left as it is: save
-it as UTF-8 and run the command again. A few half-width kana in Shift-JIS
-can look like Latin-1 or UTF-8, so check the text of such sheets.
+neither that nor Latin-1, such as Shift-JIS, is reported and left as it is: if
+LTspice shows wrong characters, save it as UTF-8 and run the command again. A
+sheet with only a few characters in Shift-JIS can look like Latin-1 or UTF-8 and
+is then not reported or converted wrongly, so check the text of such sheets.
 Read-only files and links are also reported and left as they are.
 
 ## MATLAB and Simulink

@@ -87,9 +87,10 @@ def test_text_of_an_unclear_encoding_is_reported_and_left(name, tmp_path, capsys
     assert path.read_bytes() == UNCLEAR[name] and os.listdir(tmp_path) == ["a.asc"]
 
 
-def test_a_text_that_only_begins_like_a_sheet_is_left(tmp_path) -> None:
+@pytest.mark.parametrize("first", ["Version history", "Version 4\nSheet music"])
+def test_a_text_that_only_begins_like_a_sheet_is_left(first, tmp_path) -> None:
     path = tmp_path / "not.asc"
-    path.write_bytes("Version history: café\n".encode("utf-8"))
+    path.write_bytes(f"{first}: café\n".encode("utf-8"))
     assert cli.main(["--fix-encoding", str(tmp_path)]) == 0
     assert cli.main(["--fix-encoding", "--dry-run", str(path)]) == 1
     assert os.listdir(tmp_path) == ["not.asc"] and path.read_bytes().endswith("é\n".encode("utf-8"))
@@ -105,24 +106,95 @@ def test_the_backup_is_the_original_file_itself(tmp_path) -> None:
     assert kept.stat().st_ino == before and kept.stat().st_mtime == 10 ** 9
 
 
-@pytest.mark.parametrize("when", ["before the move", "after the move"])
-def test_what_another_program_writes_meanwhile_is_kept(when, tmp_path, monkeypatch) -> None:
-    path, real = tmp_path / "a.asc", os.replace
+@pytest.mark.parametrize("when", ["before the move", "after the move", "both"])
+def test_what_another_program_writes_meanwhile_is_kept(when, tmp_path, monkeypatch, capsys) -> None:
+    path, real = tmp_path / "a.asc", cli._move
     path.write_bytes(BROKEN["utf-8"])
 
     def busy(src, dst):
-        if when == "before the move":
-            path.write_bytes(b"new edit")
+        first = str(src) == str(path)
+        if first and when != "after the move":
+            path.write_bytes(b"edit 1")
         real(src, dst)
-        if when == "after the move":
-            path.write_bytes(b"new edit")
-    monkeypatch.setattr(cli.os, "replace", busy)
+        if first and when != "before the move":
+            path.write_bytes(b"edit 2")
+    monkeypatch.setattr(cli, "_move", busy)
     assert cli.main(["--fix-encoding", str(path)]) == 1
-    assert path.read_bytes() == b"new edit"
-    names = sorted(os.listdir(tmp_path))
-    assert names == (["a.asc"] if when == "before the move" else ["a.asc", "a.asc.bak"])
-    if len(names) > 1:
-        assert (tmp_path / "a.asc.bak").read_bytes() == BROKEN["utf-8"]
+    said = capsys.readouterr().err
+    if when == "before the move":
+        assert path.read_bytes() == b"edit 1" and os.listdir(tmp_path) == ["a.asc"]
+    else:
+        assert path.read_bytes() == b"edit 2" and sorted(os.listdir(tmp_path)) == ["a.asc", "a.asc.bak"]
+        assert (tmp_path / "a.asc.bak").read_bytes() == (BROKEN["utf-8"] if when == "after the move" else b"edit 1")
+        assert "The original is in a.asc.bak" in said
+
+
+def test_an_interrupt_at_any_line_loses_nothing(tmp_path) -> None:
+    raw, line, done = BROKEN["utf-8"], 0, False
+    fixed = repair_sheet_bytes(raw)[1]
+    while not done:
+        folder = tmp_path / str(line)
+        folder.mkdir()
+        path = folder / "a.asc"
+        path.write_bytes(raw)
+        (folder / "a.asc.bak").write_bytes(b"older")
+        count = [0]
+
+        def trace(frame, event, _arg):
+            if frame.f_code.co_name not in ("_replace_keeping_backup", "_move"):
+                return None
+            if event == "line":
+                count[0] += 1
+                if count[0] == line + 1:
+                    sys.settrace(None)
+                    raise KeyboardInterrupt
+            return trace
+        before = sys.gettrace()
+        sys.settrace(trace)
+        try:
+            cli._replace_keeping_backup(path, raw, fixed)
+            done = True
+        except KeyboardInterrupt:
+            pass
+        finally:
+            sys.settrace(before)
+        assert (folder / "a.asc.bak").read_bytes() == b"older"
+        kept = [item.read_bytes() for item in folder.glob("a.asc*")]
+        assert raw in kept and path.read_bytes() in (raw, fixed), line
+        line += 1
+    assert line > 15
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an open file can be renamed and deleted elsewhere")
+def test_a_locked_temporary_file_does_not_stop_the_restoring(tmp_path, monkeypatch, capsys) -> None:
+    path, real, held = tmp_path / "a.asc", cli._move, []
+    path.write_bytes(BROKEN["utf-8"])
+
+    def hold(src, dst):
+        if str(src).endswith(".tmp"):
+            held.append(open(src, "rb"))
+        real(src, dst)
+    monkeypatch.setattr(cli, "_move", hold)
+    assert cli.main(["--fix-encoding", str(path)]) == 1
+    held[0].close()
+    assert path.read_bytes() == BROKEN["utf-8"] and not (tmp_path / "a.asc.bak").exists()
+    assert ".tmp was left behind" in capsys.readouterr().err
+
+
+def test_a_folder_that_cannot_be_read_is_reported(tmp_path, monkeypatch, capsys) -> None:
+    for name in ("sub", "ok"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a.asc").write_bytes(BROKEN["utf-8"])
+    real = os.scandir
+
+    def deny(top):
+        if str(top).endswith("sub"):
+            raise PermissionError(13, "denied", str(top))
+        return real(top)
+    monkeypatch.setattr(os, "scandir", deny)
+    assert cli.main(["--fix-encoding", str(tmp_path)]) == 1
+    said = capsys.readouterr()
+    assert "folder not read" in said.err and "1 .asc file(s), 1 found to fix, 1 failed" in said.out
 
 
 def test_links_and_read_only_files_are_reported_and_left(tmp_path, capsys) -> None:
@@ -179,20 +251,21 @@ def test_a_named_file_that_is_no_clean_sheet_is_an_error_and_unchanged(raw, tmp_
     assert path.read_bytes() == raw and os.listdir(tmp_path) == ["a.asc"]
 
 
-@pytest.mark.parametrize("step", ["os.replace", "shutil.copymode", "os.rename"])
+@pytest.mark.parametrize("step", ["cli._move", "shutil.copymode"])
 def test_a_failed_write_leaves_the_sheet_and_no_leftovers(step, tmp_path, monkeypatch) -> None:
     path = tmp_path / "a.asc"
     path.write_bytes(BROKEN["utf-8"])
 
     module, name = step.split(".")
-    real, calls = getattr(getattr(cli, module), name), []
+    owner = cli if module == "cli" else cli.shutil
+    real, calls = getattr(owner, name), []
 
     def refuse_once(*args):
         calls.append(args)
         if len(calls) == 1:
             raise PermissionError("in use")
         return real(*args)
-    monkeypatch.setattr(getattr(cli, module), name, refuse_once)
+    monkeypatch.setattr(owner, name, refuse_once)
     assert cli.main(["--fix-encoding", str(path)]) == 1
     assert path.read_bytes() == BROKEN["utf-8"] and os.listdir(tmp_path) == ["a.asc"]
 

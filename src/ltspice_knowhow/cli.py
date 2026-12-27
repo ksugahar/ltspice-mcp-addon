@@ -914,58 +914,73 @@ def cmd_info(args) -> int:
 # main()
 # =============================================================================
 
-def _reserve_backup(path: Path) -> Path:
-    """An empty new ``x.asc.bak``, or ``x.asc.bak2`` and so on: no backup is overwritten."""
-    n = 1
-    while True:
-        backup = path.with_name(f"{path.name}.bak{n if n > 1 else ''}")
-        try:
-            backup.touch(exist_ok=False)
-            return backup
-        except FileExistsError:
-            n += 1
+def _move(source, target) -> None:
+    """Rename a file, never onto another one."""
+    if os.name == 'nt':
+        os.rename(source, target)
+    else:
+        os.link(source, target)
+        os.unlink(source)
 
 
 def _replace_keeping_backup(path: Path, old: bytes, new: bytes) -> Path:
-    """Put ``new`` at ``path``. The file itself becomes the backup, with its
-    dates, attributes and whatever another program wrote to it meanwhile."""
-    if path.is_symlink() or path.stat().st_nlink > 1:
+    """Put ``new`` at ``path``. The file itself becomes ``x.asc.bak``, or
+    ``x.asc.bak2`` and so on, with its dates, attributes and whatever another
+    program wrote to it meanwhile. Only the temporary file is ever deleted."""
+    before = path.stat()
+    if path.is_symlink() or before.st_nlink > 1:
         raise OSError('it is a link, or has a second name: repair the file it stands for, or a copy')
     if not os.access(path, os.W_OK):
         raise OSError('it is read-only')
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='ltspice-', suffix='.tmp')
-    backup, moved = None, False
+    backup, n, moved = path.with_name(path.name + '.bak'), 1, False
     try:
         with os.fdopen(fd, 'wb') as f:
             f.write(new)
         shutil.copymode(path, name)
-        backup = _reserve_backup(path)
-        os.replace(path, backup)
-        moved = True
+        while not moved:
+            try:
+                _move(path, backup)
+                moved = True
+            except FileExistsError:
+                n += 1
+                backup = path.with_name(f'{path.name}.bak{n}')
         if backup.read_bytes() != old:
             raise OSError('the file changed while it was being repaired')
-        if path.exists():
-            raise OSError(f'another program wrote it again, the original is in {backup.name}')
-        os.rename(name, path)
-    except BaseException:
-        os.unlink(name)
-        if backup and not moved:
-            backup.unlink()
-        elif moved and not path.exists():
-            try:
-                os.rename(backup, path)
-            except OSError as exc:
-                raise OSError(f'{exc}. The original is in {backup.name}') from exc
+        _move(name, path)
+    except BaseException as exc:
+        left = ''
+        try:
+            # An interrupt can come after the move and before ``moved`` is set.
+            if moved or backup.exists() and os.path.samestat(backup.stat(), before):
+                _move(backup, path)
+        except OSError:
+            left = f'. The original is in {backup.name}'
+        try:
+            os.unlink(name)
+        except OSError:
+            left += f'. {Path(name).name} was left behind'
+        if left and isinstance(exc, OSError):
+            raise OSError(f'{exc}{left}') from exc
+        if left:
+            print(f'{path}: stopped{left}', file=sys.stderr)
         raise
     return backup
 
 
-def _sheets_under(folder: Path) -> List[Path]:
-    """The .asc files under a folder, not beyond a link or a junction."""
+def _sheets_under(folder: Path, errors: list) -> List[Path]:
+    """The .asc files under a folder, not beyond a link or a junction. What
+    cannot be read goes to ``errors``."""
     found = []
-    for top, dirs, names in os.walk(folder):
-        dirs[:] = [d for d in dirs if getattr(os.lstat(os.path.join(top, d)), 'st_reparse_tag', 0)
-                   != getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)]
+    for top, dirs, names in os.walk(folder, onerror=errors.append):
+        for name in list(dirs):
+            try:
+                tag = getattr(os.lstat(os.path.join(top, name)), 'st_reparse_tag', 0)
+            except OSError as exc:
+                errors.append(exc)
+                tag = None
+            if tag in (None, getattr(stat, 'IO_REPARSE_TAG_MOUNT_POINT', -1)):
+                dirs.remove(name)
         found += [Path(top, name) for name in names if name.lower().endswith('.asc')]
     return sorted(path for path in found if path.is_file())
 
@@ -983,8 +998,12 @@ def cmd_fix_encoding(args) -> int:
     for name in args.inputs:
         path = Path(name)
         if path.is_dir():
-            for found in _sheets_under(path):
+            errors = []
+            for found in _sheets_under(path, errors):
                 sheets.setdefault(found, False)
+            for exc in errors:
+                print(f'{exc.filename}: folder not read, {exc}', file=sys.stderr)
+            failed += len(errors)
         elif path.suffix.lower() == '.asc' and path.is_file():
             sheets[path] = True
         else:
