@@ -213,6 +213,7 @@ class SchemdrawToCir:
         self.directives: List[str] = []
         self.exact_directives: List[str] = []
         self.remarks: List[str] = []
+        self.exact = False
         # タイトル
         self.title: str = ''
 
@@ -227,6 +228,7 @@ class SchemdrawToCir:
         self.directives = []
         self.exact_directives = []
         self.remarks = []
+        self.exact = False
         self.title = ''
 
     def _key(self, pt):
@@ -504,6 +506,7 @@ class SchemdrawToCir:
                     continue
                 first = text[0]
                 if text.startswith('CARD:'):
+                    self.exact = True
                     self.raw_spice_lines.append(_shown(text[len('CARD:'):]))
                 elif text.startswith('DIRECTIVE:'):
                     self.exact_directives.append(_shown(text[len('DIRECTIVE:'):]))
@@ -517,6 +520,12 @@ class SchemdrawToCir:
                     self.directives.append(text)
                 elif text.startswith('NODE:'):
                     node_names_found.append(_shown(text[5:]))
+
+        if self.exact:
+            # The generated labels hold every card; a net may be called .end.
+            words = {word for card in self.raw_spice_lines + self.exact_directives
+                     for word in card.split()}
+            self.directives = [d for d in self.directives if d not in words]
 
         # ノード名の復元: numeric ノード → named ノード
         # spice_lines 中のノード番号を、発見順に名前付きノードに置換

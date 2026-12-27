@@ -184,7 +184,7 @@ def test_decode_utf16_with_bom_and_utf8():
     assert "\xb5" in decode_asc_bytes(b"C1 a 0 10\xb5\n")
 
 
-@pytest.mark.parametrize("name", ["n\u00e9", "net\u03b1", "\u5165\u529b"])
+@pytest.mark.parametrize("name", ["n\u00e9", "n\u00c2\u00b5", "n\u0080", "net\u03b1", "\u5165\u529b"])
 def test_sheet_files_keep_every_character(name, tmp_path):
     from ltspice_knowhow import cli
     source, sheet, back = (tmp_path / n for n in ("a.cir", "a.asc", "b.cir"))

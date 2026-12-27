@@ -1947,7 +1947,7 @@ class AscGenerator:
         parts += [part for _symbol, part, _lines in devices]
         # LTspice reads node names without case; one net cannot have two labels.
         names = {n for part in parts for n in part.nodes}
-        if len({n.lower() for n in names}) != len(names):
+        if len({n.casefold() for n in names}) != len(names):
             return None
         sheet = sheet_layout.draw_sheet(parts)
         if sheet is None:

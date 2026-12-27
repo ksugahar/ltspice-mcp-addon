@@ -18,11 +18,13 @@ def encode_asc_text(text: str) -> bytes:
     """Sheet text in an encoding LTspice reads: Latin-1, else UTF-16 LE.
 
     LTspice 26 takes UTF-8 bytes for Latin-1 (10µ becomes 10Âµ) and does not
-    read a UTF-16 sheet that starts with a byte order mark."""
+    read a UTF-16 sheet that starts with a byte order mark. Latin-1 bytes that
+    decode_asc_bytes would take for another encoding are not used either."""
     try:
-        return text.encode("latin-1")
+        raw = text.encode("latin-1")
     except UnicodeEncodeError:
         return text.encode("utf-16-le")
+    return raw if decode_asc_bytes(raw) == text else text.encode("utf-16-le")
 
 
 def decode_asc_bytes(raw: bytes) -> str:

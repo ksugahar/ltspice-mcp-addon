@@ -122,3 +122,13 @@ def test_names_outside_ascii_and_dollar_signs_survive(tmp_path, monkeypatch) -> 
     back = schemdraw_to_netlist(netlist_to_schemdraw(netlist, "t"), "t")
     assert back.splitlines()[1:4] == cards
     assert list(tmp_path.glob("t.*")), "the drawing was not saved"
+
+
+@pytest.mark.parametrize("name", [".end", ".tran", "$G_.end", "K1"])
+def test_a_net_named_like_a_card_is_still_a_net(name, tmp_path, monkeypatch) -> None:
+    pytest.importorskip("schemdraw")
+    monkeypatch.chdir(tmp_path)
+    cards = [f"V1 {name} 0 1", f"L1 {name} 0 1m", "L2 s 0 1m", "R1 s 0 1k", "K1 L1 L2 .9"]
+    netlist = "* t\n" + "\n".join(cards) + "\n.end\n"
+    back = schemdraw_to_netlist(netlist_to_schemdraw(netlist, "t"), "t")
+    assert back.splitlines()[1:] == cards + [".end"]
