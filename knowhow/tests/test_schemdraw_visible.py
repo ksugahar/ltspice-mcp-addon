@@ -124,7 +124,8 @@ def test_names_outside_ascii_and_dollar_signs_survive(tmp_path, monkeypatch) -> 
     assert list(tmp_path.glob("t.*")), "the drawing was not saved"
 
 
-@pytest.mark.parametrize("name", [".end", ".tran", "$G_.end", "K1"])
+@pytest.mark.parametrize("name", [".end", ".tran", "$G_.end", "K1", "CARD:.end", "REMARK:.end", "DIRECTIVE:.end",
+                                  "SPICELINE:.end", "NODE:x"])
 def test_a_net_named_like_a_card_is_still_a_net(name, tmp_path, monkeypatch) -> None:
     pytest.importorskip("schemdraw")
     monkeypatch.chdir(tmp_path)
@@ -132,3 +133,20 @@ def test_a_net_named_like_a_card_is_still_a_net(name, tmp_path, monkeypatch) -> 
     netlist = "* t\n" + "\n".join(cards) + "\n.end\n"
     back = schemdraw_to_netlist(netlist_to_schemdraw(netlist, "t"), "t")
     assert back.splitlines()[1:] == cards + [".end"]
+    # The scripts of the first release kept their cards under other labels.
+    if "$" not in name:
+        old = netlist_to_schemdraw(netlist, "t").replace("label('CARD:", "label('SPICELINE:")
+        back = schemdraw_to_netlist(old.replace("label('DIRECTIVE:", "label('"), "t")
+        assert back.splitlines()[1:] == cards + [".end"]
+
+
+def test_a_quoted_path_in_an_older_script_stays_on_one_line() -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        for text in ("SPICELINE:R1 a 0 1k",
+                     r'.subckt cell p n\n.include "C:\new\load.inc"\nR2 p n 1k\n.ends'):
+            d.add(elm.Annotate().at((0, 0)).delta(1, 1).label(text))
+    assert schemdraw_to_cir(d).splitlines()[1:] == [
+        "R1 a 0 1k", ".subckt cell p n", r'.include "C:\new\load.inc"', "R2 p n 1k", ".ends", ".end"]

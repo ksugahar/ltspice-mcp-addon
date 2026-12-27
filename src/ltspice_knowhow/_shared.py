@@ -27,6 +27,23 @@ def encode_asc_text(text: str) -> bytes:
     return raw if decode_asc_bytes(raw) == text else text.encode("utf-16-le")
 
 
+def decode_sheet(raw: bytes) -> str:
+    """The text of an .asc file. LTspice 26 never writes UTF-8 and reads it as
+    Latin-1, so such a sheet gets a warning, as a comment that every reader
+    of the sheet passes on."""
+    text = decode_asc_bytes(raw)
+    if (raw.isascii() or raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+            or raw[:400].count(0) > len(raw[:400]) // 4):
+        return text
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return text
+    return text.rstrip("\r\n") + (
+        "\nTEXT 0 0 Left 2 ;* WARNING: This sheet file is UTF-8, which LTspice reads as Latin-1: "
+        "it sees other characters in names and values such as 10\u00b5\n")
+
+
 def decode_asc_bytes(raw: bytes) -> str:
     """Decode .asc / .net bytes to text, covering every encoding LTspice
     has shipped over the years.

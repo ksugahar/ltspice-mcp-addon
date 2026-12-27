@@ -792,8 +792,8 @@ class AscParser:
         if self.source_dir not in self.asy_search_dirs:
             self.asy_search_dirs.insert(0, self.source_dir)
         # The shared decoder reads UTF-16 (with or without a BOM), UTF-8 and cp1252.
-        from .._shared import decode_asc_bytes
-        text = decode_asc_bytes(path.read_bytes()).lstrip('\ufeff')
+        from .._shared import decode_sheet
+        text = decode_sheet(path.read_bytes()).lstrip('\ufeff')
         if 'Version' not in text and 'SHEET' not in text:
             raise ValueError(f"Cannot decode {filepath}")
         return self.parse_string(text)

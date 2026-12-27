@@ -201,3 +201,16 @@ def test_ltspice_reads_the_characters_we_hand_over(name):
     from ltspice_knowhow.conversion import asc_to_netlist, netlist_to_asc
     sheet = netlist_to_asc(f"* t\nV1 {name} 0 1\nR1 {name} 0 10\u00b5\n.end\n")
     assert f"R1 {name} 0 10\u00b5" in asc_to_netlist(sheet, use_ltspice=True)
+
+
+@pytest.mark.parametrize("encoding, warns", [("utf-8", True), ("latin-1", False), ("utf-16-le", False)])
+def test_a_sheet_ltspice_reads_differently_is_warned_about(encoding, warns, tmp_path):
+    from ltspice_knowhow import cli
+    from ltspice_knowhow.conversion import netlist_to_asc
+    from ltspice_knowhow.parser.asc_parser import asc_to_netlist as read
+    sheet, back = tmp_path / "a.asc", tmp_path / "b.cir"
+    sheet.write_bytes(netlist_to_asc("* t\nV1 a 0 1\nR1 a 0 10\u00b5\n.end\n").encode(encoding))
+    assert not cli.main(["--no-ltspice", str(sheet), "-o", str(back)])
+    for text in (back.read_text(encoding="utf-8"), read(str(sheet), prefer_ltspice=False)):
+        assert "R1 a 0 10\u00b5" in text
+        assert ("* WARNING: This sheet file is UTF-8" in text) == warns

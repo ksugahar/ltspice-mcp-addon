@@ -70,8 +70,9 @@ def detect_format(path: Path) -> Optional[str]:
 def read_text(path: Path) -> str:
     """Read .asc / .cir / .py text. Handles every LTspice encoding,
     including BOM-less UTF-16 (see :func:`_shared.decode_asc_bytes`)."""
-    from ._shared import decode_asc_bytes
-    return decode_asc_bytes(path.read_bytes())
+    from ._shared import decode_asc_bytes, decode_sheet
+    decode = decode_sheet if path.suffix.lower() == '.asc' else decode_asc_bytes
+    return decode(path.read_bytes())
 
 
 def write_text(path: Path, content: str, fmt: str) -> None:

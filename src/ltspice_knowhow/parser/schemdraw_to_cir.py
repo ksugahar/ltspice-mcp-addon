@@ -213,7 +213,6 @@ class SchemdrawToCir:
         self.directives: List[str] = []
         self.exact_directives: List[str] = []
         self.remarks: List[str] = []
-        self.exact = False
         # タイトル
         self.title: str = ''
 
@@ -228,7 +227,6 @@ class SchemdrawToCir:
         self.directives = []
         self.exact_directives = []
         self.remarks = []
-        self.exact = False
         self.title = ''
 
     def _key(self, pt):
@@ -491,10 +489,15 @@ class SchemdrawToCir:
 
         for elem in drawing.elements:
             label_name, label_value = _parse_label(elem)
+            # Generated scripts keep their cards in Annotate labels. Any other
+            # label may be a net or a value, whatever it looks like.
+            hidden = type(elem).__name__ == 'Annotate'
             for text in (label_name, label_value):
                 if not text:
                     continue
                 text = text.strip()
+                if not hidden and not re.match(r'\.(op$|[A-Za-z]+\s)|[Kk]\S*\s', text):
+                    continue
                 # NetlistParser classifies K (mutual inductance) and A
                 # (digital primitive) lines as directives alongside the
                 # `.tran` / `.ac` / `.model` / etc. families. cir_to_schemdraw
@@ -506,7 +509,6 @@ class SchemdrawToCir:
                     continue
                 first = text[0]
                 if text.startswith('CARD:'):
-                    self.exact = True
                     self.raw_spice_lines.append(_shown(text[len('CARD:'):]))
                 elif text.startswith('DIRECTIVE:'):
                     self.exact_directives.append(_shown(text[len('DIRECTIVE:'):]))
@@ -520,12 +522,6 @@ class SchemdrawToCir:
                     self.directives.append(text)
                 elif text.startswith('NODE:'):
                     node_names_found.append(_shown(text[5:]))
-
-        if self.exact:
-            # The generated labels hold every card; a net may be called .end.
-            words = {word for card in self.raw_spice_lines + self.exact_directives
-                     for word in card.split()}
-            self.directives = [d for d in self.directives if d not in words]
 
         # ノード名の復元: numeric ノード → named ノード
         # spice_lines 中のノード番号を、発見順に名前付きノードに置換
@@ -617,7 +613,10 @@ class SchemdrawToCir:
             # any downstream tooling (lint, count-based round-trip checks)
             # sees the .subckt body as the multi-line block it really is.
             # A single-line card may hold a path such as C:\\new.
-            d_restored = d.replace('\\n', '\n') if d.lower().startswith('.subckt') else d
+            # Inside a block it stays in a quoted file name.
+            d_restored = re.sub(
+                r'(\.(?:inc|include|lib)\s+"[^"]*")|\\n', lambda m: m[1] or '\n', d,
+                flags=re.IGNORECASE) if d.lower().startswith('.subckt') else d
             lines.append(d_restored)
         lines.extend(self.exact_directives)
         if not any(d.lower().split()[:1] == ['.end']
