@@ -19,7 +19,7 @@ import re
 import math
 import random
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -111,6 +111,9 @@ SHAPES: Dict[str, Shape] = {
 }
 
 _STEP = {'U': (0, -1), 'D': (0, 1), 'L': (-1, 0), 'R': (1, 0)}
+# The router's four ways, each beside its opposite (way ^ 1), and none yet.
+_GRID_STEPS = [(dx * GRID, dy * GRID) for dx, dy in _STEP.values()]
+_NO_WAY = 4
 
 
 @dataclass(frozen=True)
@@ -419,6 +422,11 @@ class _Placer:
         deepest = max(depth.values(), default=0)
         scale = 1.0 if deepest <= self.cols - 1 else (self.cols - 1) / deepest
         self.column = {i: d * scale for i, d in depth.items()}
+        # Annealing returns to the same cells and turns again and again: a
+        # net's cost depends on where its own parts stand and nothing else.
+        self.net_parts = {net: sorted({i for i, _p in m}) for net, m in self.nets.items()}
+        self.net_seen: Dict[str, Dict[tuple, float]] = {net: {} for net in self.nets}
+        self.part_seen: Dict[tuple, float] = {}
 
     @staticmethod
     def _pin_offsets(part: Part, turn: str) -> List[Tuple[float, float]]:
@@ -447,6 +455,15 @@ class _Placer:
         return cost
 
     def _net_cost(self, net: str) -> float:
+        stand = self.stand
+        key = tuple([stand[i] for i in self.net_parts[net]])
+        seen = self.net_seen[net]
+        cost = seen.get(key)
+        if cost is None:
+            cost = seen[key] = self._net_cost_now(net)
+        return cost
+
+    def _net_cost_now(self, net: str) -> float:
         # The hottest loop of the placer: written for speed, the same sums
         # in the same order as the plain version.
         members = self.nets[net]
@@ -496,6 +513,13 @@ class _Placer:
                 + self.AFTER * behind + self.FACE * away)
 
     def _part_cost(self, i: int) -> float:
+        key = (i, self.stand[i])
+        cost = self.part_seen.get(key)
+        if cost is None:
+            cost = self.part_seen[key] = self._part_cost_now(i)
+        return cost
+
+    def _part_cost_now(self, i: int) -> float:
         cost = self.own[i][self.turn[i]]
         x, y = self.cell[i]
         if self.parts[i].source:
@@ -521,6 +545,10 @@ class _Placer:
             self.cell[i] = best
         self.turn = [min(p.shape.turns, key=lambda t, i=i: self.own[i][t])
                      for i, p in enumerate(self.parts)]
+        # Each part's cell and turn together, the key of the remembered costs.
+        self.stand = list(zip(self.cell, self.turn))
+        stand = self.stand
+        touched: Dict[Tuple[int, Optional[int]], List[str]] = {}
         at: Dict[Tuple[int, int], int] = {c: i for i, c in enumerate(self.cell)}
         net_costs = {k: self._net_cost(k) for k in self.nets}
         part_costs = {k: self._part_cost(k) for k in range(n)}
@@ -537,15 +565,17 @@ class _Placer:
                 j = at.get(cell)
                 if j == i:
                     continue
-            nets = set(self.touching[i])
-            if j is not None:
-                nets |= set(self.touching[j])
-            ordered = sorted(nets)
+            ordered = touched.get((i, j))
+            if ordered is None:
+                ordered = touched[i, j] = sorted(
+                    {*self.touching[i], *(self.touching[j] if j is not None else ())})
             moved = [i] if j is None else [i, j]
             before = sum([net_costs[k] for k in ordered]) + sum([part_costs[k] for k in moved])
             self.cell[i], self.turn[i] = cell, turn
+            stand[i] = (cell, turn)
             if j is not None:
                 self.cell[j] = old_cell
+                stand[j] = (old_cell, self.turn[j])
             new_nets = [self._net_cost(k) for k in ordered]
             new_parts = [self._part_cost(k) for k in moved]
             after = sum(new_nets) + sum(new_parts)
@@ -559,8 +589,10 @@ class _Placer:
                         at[old_cell] = j
             else:
                 self.cell[i], self.turn[i] = old_cell, old_turn
+                stand[i] = (old_cell, old_turn)
                 if j is not None:
                     self.cell[j] = cell
+                    stand[j] = (cell, self.turn[j])
         return self.cell, self.turn
 
 
@@ -622,6 +654,11 @@ def _columns(cells: Sequence[Tuple[int, int]], pieces: Sequence[Sequence[Box]],
 
 
 # --- routing ----------------------------------------------------------------
+
+
+# Whether a sheet with at least so many split groups, crossings and so much
+# wire cannot be chosen any more.
+Hopeless = Callable[[int, int, int], bool]
 
 
 class _Router:
@@ -717,6 +754,15 @@ class _Router:
             for out in outs:
                 self.kept.setdefault(out, self.pin_net[pin])
 
+    def copy(self) -> _Router:
+        """A router to label and finish, leaving this one as it is."""
+        other = copy.copy(self)
+        other.letters, other.wires, other.flags = list(self.letters), list(self.wires), list(self.flags)
+        other.blocked = set(self.blocked)
+        other.used = {p: {net: set(ways) for net, ways in nets.items()} for p, nets in self.used.items()}
+        other.segments = {net: set(steps) for net, steps in self.segments.items()}
+        return other
+
     def _ground_room(self, path: Sequence[Point]) -> bool:
         """Whether a ground stub may run over ``path`` and hang a symbol below it."""
         if any(p in self.blocked or p in self.pin_net or p in self.used for p in path):
@@ -770,63 +816,95 @@ class _Router:
         return cost
 
     def _reach(self, net: str, tree: Set[Point], goals: Set[Point]) -> Optional[List[Point]]:
-        heap: List[Tuple[int, int, Point, Point]] = []
-        best: Dict[Tuple[Point, Point], int] = {}
-        back: Dict[Tuple[Point, Point], Tuple[Point, Point]] = {}
+        # The cheapest way first; of equals, the one found first. A state is a
+        # point and the way into it, numbered: ``where`` gives its point.
+        heap: List[Tuple[int, int, int, int, int]] = []
+        best: Dict[int, int] = {}
+        back: Dict[int, int] = {}
+        where: Dict[int, Point] = {}
         count = 0
         # The way still to go is at least the distance to the goals' box.
         left, right = min(g[0] for g in goals), max(g[0] for g in goals)
         top, bottom = min(g[1] for g in goals), max(g[1] for g in goals)
+        x0, y0, x1, y1 = self.area
+        used, blocked, kept, pin_net = self.used, self.blocked, self.kept, self.pin_net
 
         def ahead(p: Point) -> int:
             return (max(left - p[0], 0, p[0] - right) + max(top - p[1], 0, p[1] - bottom)) // GRID
 
-        for start in sorted(tree):
-            if any(o != net for o in self.used.get(start, {})):
-                continue  # joining at a crossing would join both nets
-            heapq.heappush(heap, (ahead(start), count, start, (0, 0)))
-            best[(start, (0, 0))] = 0
-            count += 1
-        while heap:
-            guess, _c, point, way = heapq.heappop(heap)
-            cost = best[(point, way)]
-            if guess > cost + ahead(point):
-                continue
-            if point in goals:
-                path = [point]
-                state = (point, way)
-                while state in back:
-                    state = back[state]
-                    path.append(state[0])
-                return path[::-1]
-            if point in self.pin_net and point not in tree:
-                continue
-            crossing = way != (0, 0) and any(o != net for o in self.used.get(point, {}))
-            for unit in _STEP.values():
-                step = (unit[0] * GRID, unit[1] * GRID)
-                if step == (-way[0], -way[1]) and way != (0, 0):
-                    continue
-                if crossing and step != way:
-                    continue
-                to = (point[0] + step[0], point[1] + step[1])
-                if point in self.exit and to not in self.exit[point]:
+        def look(point: Point) -> Tuple[bool, List[Tuple[int, int, int, int]]]:
+            """Whether another net crosses at ``point``, and the steps open from
+            it: way, state, cost, distance to go."""
+            exits = self.exit.get(point)
+            out = []
+            for way, (dx, dy) in enumerate(_GRID_STEPS):
+                to = x, y = (point[0] + dx, point[1] + dy)
+                if exits is not None and to not in exits:
                     continue
                 if to in tree and to not in goals:
                     continue
-                extra = self._free(net, to, step)
-                if extra is None:
-                    continue
-                total = cost + 1 + extra + (self.BEND if way not in ((0, 0), step) else 0)
-                key = (to, step)
-                if total < best.get(key, 1 << 30):
-                    best[key] = total
-                    back[key] = (point, way)
-                    heapq.heappush(heap, (total + ahead(to), count, to, step))
+                if to in pin_net or to in used or to in kept:
+                    extra = self._free(net, to, (dx, dy))
+                    if extra is None:
+                        continue
+                elif to in blocked or not (x0 <= x <= x1 and y0 <= y <= y1):
+                    continue  # as _free has it, where nothing else stands
+                else:
+                    extra = 0
+                state = ((x << 24) + y) * 8 + way
+                where[state] = to
+                out.append((way, state, 1 + extra, ahead(to)))
+            return any(o != net for o in used.get(point, ())), out
+
+        for start in sorted(tree):
+            if any(o != net for o in used.get(start, ())):
+                continue  # joining at a crossing would join both nets
+            state = ((start[0] << 24) + start[1]) * 8 + _NO_WAY
+            where[state] = start
+            heapq.heappush(heap, (ahead(start), count, state, _NO_WAY, 0))
+            best[state] = 0
+            count += 1
+        # A point is left up to once per way into it, but what lies around it
+        # does not change during one search: look once.
+        around: Dict[Point, Tuple[bool, List[Tuple[int, int, int, int]]]] = {}
+        push, pop, bend, unseen = heapq.heappush, heapq.heappop, self.BEND, 1 << 30
+        while heap:
+            _guess, _c, state, way, cost = pop(heap)
+            if cost > best[state]:
+                continue
+            point = where[state]
+            if point in goals:
+                path = [point]
+                while state in back:
+                    state = back[state]
+                    path.append(where[state])
+                return path[::-1]
+            if point in pin_net and point not in tree:
+                continue
+            seen = around.get(point)
+            if seen is None:
+                seen = around[point] = look(point)
+            crossed, steps = seen
+            for step, to, extra, to_go in steps:
+                total = cost + extra
+                if step != way and way != _NO_WAY:
+                    # Straight on over a crossing, and never back.
+                    if crossed or step == way ^ 1:
+                        continue
+                    total += bend
+                if total < best.get(to, unseen):
+                    best[to] = total
+                    back[to] = state
+                    push(heap, (total + to_go, count, to, step, total))
                     count += 1
         return None
 
-    def route(self) -> Dict[str, List[Set[Point]]]:
-        """Wire every net; each net's pins by the group its wires joined."""
+    def route(self, hopeless: Optional[Hopeless] = None) -> Optional[Dict[str, List[Set[Point]]]]:
+        """Wire every net; each net's pins by the group its wires joined.
+
+        None when ``hopeless``, asked before each net, gives the sheet up. It
+        is told what the sheet has at least when done: groups to label beyond
+        one per net, crossings, and length of wire."""
         def span(net: str) -> int:
             pins = self.nets[net]
             return (max(p[0] for p in pins) - min(p[0] for p in pins)
@@ -834,8 +912,16 @@ class _Router:
 
         groups: Dict[str, List[Set[Point]]] = {}
         order = sorted(self.nets, key=lambda n: (span(n), n))
+        # A net wired whole is at least as long as its pins lie apart.
+        to_come = sum(map(span, order))
+        split = 0
         for net in order:
+            if hopeless is not None and hopeless(
+                    split, self.crossings(), GRID * sum(map(len, self.segments.values())) + to_come):
+                return None
             groups[net] = self._wire(net)
+            split += len(groups[net]) - 1
+            to_come -= span(net)
         return groups
 
     def rewire(self, groups: Dict[str, List[Set[Point]]]) -> None:
@@ -1102,6 +1188,10 @@ class _Draft:
     turns: List[str] = field(default_factory=list)
     gap: int = 48
 
+    def copy(self) -> _Draft:
+        """A draft to finish: finishing changes only the router."""
+        return replace(self, router=self.router.copy())
+
     def score(self) -> Tuple[int, int, int]:
         return (sum(len(g) - 1 for g in self.groups.values()), self.router.crossings(),
                 sum(map(len, self.router.segments.values())))
@@ -1113,12 +1203,15 @@ def _draft(parts: Sequence[Part], seed: int, gap: int) -> Optional[_Draft]:
 
 
 def _wired(parts: Sequence[Part], cells: Sequence[Tuple[int, int]],
-           turns: Sequence[str], gap: int) -> Optional[_Draft]:
+           turns: Sequence[str], gap: int, hopeless: Optional[Hopeless] = None) -> Optional[_Draft]:
     placed = _coordinates(parts, cells, turns, gap)
     router = _Router(parts, placed)
     if router.clash:
         return None
-    draft = _Draft(placed, router, router.route())
+    groups = router.route(hopeless)
+    if groups is None:
+        return None
+    draft = _Draft(placed, router, groups)
     draft.cells, draft.turns, draft.gap = list(cells), list(turns), gap
     return draft
 
@@ -1157,12 +1250,19 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
 
     layout: Optional[Tuple[List[Tuple[int, int]], List[str], int]] = None
 
+    def worth(labelled: int, crossings: int, length: int) -> float:
+        return 1e6 * labelled + CROSSING_STEPS * GRID * crossings + length
+
+    def beaten(labelled: int, crossings: int, length: int) -> bool:
+        # Labels and stubs only add to these, so the finished sheet is no better.
+        return best is not None and worth(labelled, crossings, length) >= best_score
+
     def consider(drawing: Optional[Drawing], draft: Optional[_Draft] = None) -> bool:
         nonlocal best, best_score, layout
         if drawing is None:
             return False
         length = sum(abs(w[0] - w[2]) + abs(w[1] - w[3]) for w in drawing.wires)
-        score = 1e6 * drawing.labelled + CROSSING_STEPS * GRID * drawing.crossings + length
+        score = worth(drawing.labelled, drawing.crossings, length)
         if best is None or score < best_score:
             best, best_score = drawing, score
             if draft is not None:
@@ -1181,9 +1281,9 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
             # Keep the crossing wiring as a candidate too: a plain crossing
             # reads better than a long way round.
             drafts.append(draft)
-            consider(_finish(parts, copy.deepcopy(draft)), draft)
+            consider(_finish(parts, draft.copy()), draft)
             continue
-        consider(_finish(parts, copy.deepcopy(draft)), draft)
+        consider(_finish(parts, draft.copy()), draft)
     # Rewire the most promising crossing drafts around each other.
     drafts.sort(key=_Draft.score)
     for rank, draft in enumerate(drafts):
@@ -1205,18 +1305,18 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
                     continue
                 tried = list(cells)
                 tried[a], tried[b] = tried[b], tried[a]
-                draft = _wired(parts, tried, turns, gap)
+                draft = _wired(parts, tried, turns, gap, beaten)
                 if draft is not None:
-                    consider(_finish(parts, copy.deepcopy(draft)), draft)
+                    consider(_finish(parts, draft.copy()), draft)
     if best is not None and best.crossings and layout is not None and len(parts) <= REPAIR_PARTS:
-        _mend(parts, layout, consider, lambda: best)
+        _mend(parts, layout, consider, lambda: best, beaten)
     if best is not None and layout is not None:
-        _tighten(parts, layout, consider, lambda: best)
+        _tighten(parts, layout, consider, lambda: best, beaten)
     return best
 
 
 def _tighten(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[str], int],
-             consider: Callable[..., bool], best: Callable[[], Drawing]) -> None:
+             consider: Callable[..., bool], best: Callable[[], Drawing], beaten: Hopeless) -> None:
     """Draw the chosen layout again with less room between its rows and
     columns, while that shortens the wires and crosses and labels no more.
 
@@ -1224,10 +1324,10 @@ def _tighten(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[st
     chosen, the room it did not use only lengthens the wires."""
     cells, turns, gap = list(layout[0]), list(layout[1]), layout[2]
     for tighter in range(gap - GRID, MIN_GAP - 1, -GRID):
-        draft = _wired(parts, cells, turns, tighter)
+        draft = _wired(parts, cells, turns, tighter, beaten)
         if draft is None:
             return
-        drawing = _finish(parts, copy.deepcopy(draft))
+        drawing = _finish(parts, draft.copy())
         if (drawing is None or drawing.crossings > best().crossings
                 or drawing.labelled > best().labelled or not consider(drawing, draft)):
             return
@@ -1238,7 +1338,7 @@ _MIRROR.update({v: k for k, v in _MIRROR.items()})
 
 
 def _mend(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[str], int],
-          consider: Callable[..., bool], best: Callable[[], Drawing]) -> None:
+          consider: Callable[..., bool], best: Callable[[], Drawing], beaten: Hopeless) -> None:
     """Move the parts on crossing nets until the crossings stop going down.
 
     A placement sees each net's spread and the way its pins face, not where
@@ -1261,6 +1361,9 @@ def _mend(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[str],
         first = min((cells[i][0] for i in rest), default=0)
         return (sum(1 for s in steady for w in wave if cells[s][0] < cells[w][0])
                 + sum(1 for s in sources if cells[s][0] >= first))
+
+    def hopeless(labelled: int, crossings: int, length: int) -> bool:
+        return crossings > best().crossings or beaten(labelled, crossings, length)
 
     cells, turns, gap = list(layout[0]), list(layout[1]), layout[2]
     draft = _wired(parts, cells, turns, gap)
@@ -1294,10 +1397,10 @@ def _mend(parts: Sequence[Part], layout: Tuple[List[Tuple[int, int]], List[str],
             if behind(tried_cells) > before:
                 continue
             wirings += 1
-            tried = _wired(parts, tried_cells, tried_turns, gap)
+            tried = _wired(parts, tried_cells, tried_turns, gap, hopeless)
             if tried is None:
                 continue
-            drawing = _finish(parts, copy.deepcopy(tried))
+            drawing = _finish(parts, tried.copy())
             if drawing is not None and drawing.crossings <= best().crossings and consider(drawing, tried):
                 better = (tried_cells, tried_turns, tried)
                 break
