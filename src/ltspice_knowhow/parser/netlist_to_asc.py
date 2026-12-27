@@ -58,13 +58,15 @@ class Component:
     node_out: str = ''           # 出力端子 — 5端子opamp用
     raw_line: str = ''           # 元のネットリスト行
     symbol_hint: str = ''        # 元の LTspice SYMBOL kind (ind2, schottky, pnp, ...)
-    extra_nodes: List[str] = field(default_factory=list)  # SUBCIRCUIT 3+ pin の追加ノード
+    extra_nodes: List[str] = field(default_factory=list)  # Additional ordered pins
+    line_index: int = 0
 
 
 @dataclass
 class SpiceDirective:
     """SPICEディレクティブ（.tran, .ac, .param 等）"""
     text: str
+    line_index: int = 0
 
 
 def _looks_like_pure_node_token(tok: str) -> bool:
@@ -99,50 +101,60 @@ def _looks_like_pure_node_token(tok: str) -> bool:
 _VALUE = re.compile(r'[-+.]?[\d.]|\{|.*=')
 
 
+def _without_comment(line: str) -> str:
+    quote = None
+    for index, char in enumerate(line):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in ('"', "'"):
+            quote = char
+        elif char == ';':
+            return line[:index]
+    return line
+
+
 def _is_title(lines: List[str]) -> bool:
     """Whether the first of ``lines`` is a title.
 
     LTspice reads every first line as one. A netlist given here may lack it,
     so a first line that can be a part of the circuit is kept as a part.
     """
-    line = lines[0].split(';')[0].split()
+    line = _without_comment(lines[0]).split()
     if not line or line[0][0] in '.*+':
         return False
-    kind = line[0][0].upper()
-    if kind not in NetlistParser.TYPE_MAP or kind == 'O':
-        return True
-    if len(line) < 3:
-        return True
+    name = line[0]
+    kind = name[0].upper()
+    fields = len(line)
+    if kind in NetlistParser.TEXT_ELEMENTS + 'A':
+        return fields < 4
+    if kind in 'RCLVI':
+        if fields < 4:
+            return True
+        value = line[3]
+        return not (_VALUE.match(value) or (
+            kind in 'VI' and (
+                '(' in ' '.join(line[3:])
+                or value.lower() in {'ac', 'dc', 'wavefile', 'pulse', 'sin', 'sine',
+                                     'exp', 'sffm', 'pwl', 'am'}
+            )
+        ))
+    if kind in 'EG':
+        return fields < 4 or (fields < 6 and not _behavioral_source(line[3]))
+    if kind == 'B':
+        return fields < 4 or not re.match(r'[vipr]\s*=', ' '.join(line[3:]), re.I)
+    if kind == 'D':
+        return fields < 4 or (
+            fields > 4 and not _VALUE.match(line[4]) and line[4].lower() != 'off'
+        )
     if kind == 'K':
-        return not _VALUE.match(line[-1])
-    if kind == 'B' and not any('=' in token for token in line[3:]):
+        return fields < 4 or not _VALUE.match(line[-1])
+    minimum = {'F': 5, 'H': 5, 'J': 5, 'M': 5, 'O': 6, 'Q': 5,
+               'S': 6, 'T': 6, 'X': 4}.get(kind)
+    if minimum is None:
         return True
-    if kind in 'RCL' and len(line) > 3 and not _VALUE.match(line[3]):
-        return True
-    if kind in 'VI' and len(line) > 3 and not (
-        _VALUE.match(line[3]) or '(' in ' '.join(line[3:])
-        or re.match(r'(ac|dc|wavefile|pulse|sine?|exp|sffm|pwl|am)$', line[3], re.IGNORECASE)
-    ):
-        return True
-    known = set()
-    depth = 0
-    for other in lines[1:]:
-        tokens = other.split(';')[0].lower().split()
-        if not tokens or tokens[0][0] in '*+':
-            continue
-        if tokens[0] == '.subckt':
-            depth += 1
-        elif tokens[0] == '.ends':
-            depth -= 1
-        elif tokens[0][0] != '.' and not depth:
-            known.update(tokens[1:])
-    if not known:
-        return False
-    joined = [node.lower() in known | {'0', 'gnd'} for node in line[1:3]]
-    # A word may be a part's name; it then has to be wired at both ends.
-    word = line[0].isalpha() and len(line[0]) > 3
-    plain = kind in 'RCL' and len(line) > 3
-    return not (all(joined) if word and not plain else any(joined))
+    instance_like = any(c.isdigit() for c in name)
+    return fields < minimum and not (instance_like and fields >= 3)
 
 
 def without_title(netlist: str) -> str:
@@ -151,6 +163,10 @@ def without_title(netlist: str) -> str:
     if lines and _is_title(lines):
         lines[0] = '*'
     return '\n'.join(lines)
+
+
+def _behavioral_source(value: str) -> bool:
+    return bool(re.match(r'(?:value|table|laplace|freq|poly)\b|[={]', value, re.I))
 
 
 class NetlistParser:
@@ -181,7 +197,11 @@ class NetlistParser:
     # Elements LTspice has and no symbol here draws; their lines stay text.
     TEXT_ELEMENTS = 'NPUWYZ'
 
-    def __init__(self):
+    def __init__(self, title_mode: str = 'guess'):
+        if title_mode not in ('deck', 'fragment', 'guess'):
+            raise ValueError("title_mode must be deck, fragment or guess")
+        self.title_mode = title_mode
+        self.ambiguous_title = False
         self.components: List[Component] = []
         self.directives: List[SpiceDirective] = []
         self.title: str = ''
@@ -209,8 +229,9 @@ class NetlistParser:
         for i, line in enumerate(joined):
             text = line.strip()
             if text.startswith('+') and last is not None:
-                joined[last] = (joined[last].split(';')[0].rstrip() + ' '
-                                + text[1:].split(';')[0].strip())
+                joined[last] = _without_comment(
+                    _without_comment(joined[last]).rstrip() + ' ' + text[1:].strip()
+                )
                 joined[i] = ''
             elif text and text[0] not in '*;':
                 last = i
@@ -230,37 +251,43 @@ class NetlistParser:
         # LTspice SYMBOL kind (ind2, schottky, pnp, polcap, ...).
         pending_symbol_hint = ''
 
-        # `.subckt ... .ends` body accumulator. While inside a subckt
-        # block, EVERY line (components, models, params, comments) is
-        # absorbed into a single multi-line directive so the regenerated
-        # .asc can re-emit the block verbatim. This prevents subckt
-        # members from leaking into top-level components.
-        subckt_accumulator: Optional[List[str]] = None
-
+        block: List[str] = []
+        block_start = 0
+        closing: List[str] = []
+        self.ambiguous_title = False
         for i, line in enumerate(lines):
             line = line.strip()
             if not line:
                 continue
-
-            # 最初の非空行はタイトル
-            if (i == 0 and subckt_accumulator is None
-                    and not line.startswith('.') and not line.startswith('*')):
-                if _is_title(lines):
+            if i == 0:
+                if self.title_mode == 'deck' or (
+                    self.title_mode == 'guess' and _is_title(lines)
+                ):
                     self.title = line
                     continue
+                self.ambiguous_title = (
+                    self.title_mode == 'guess' and line[0] not in '.*+;'
+                )
 
-            # Inside a .subckt block — absorb everything until .ends
-            if subckt_accumulator is not None:
-                subckt_accumulator.append(line)
-                if line.lower().startswith('.ends'):
-                    full_block = '\\n'.join(subckt_accumulator)
-                    self.directives.append(SpiceDirective(text=full_block))
-                    subckt_accumulator = None
+            if not line.startswith('*'):
+                line = _without_comment(line).strip()
+            if not line:
                 continue
-
-            # Entering a .subckt block: start accumulating
-            if line.lower().startswith('.subckt'):
-                subckt_accumulator = [line]
+            keyword = line.split(maxsplit=1)[0].lower()
+            if keyword in ('.subckt', '.if'):
+                if not closing:
+                    block_start = i
+                closing.append('.ends' if keyword == '.subckt' else '.endif')
+                block.append(line)
+                pending_symbol_hint = ''
+                continue
+            if closing:
+                block.append(line)
+                if keyword == closing[-1]:
+                    closing.pop()
+                    if not closing:
+                        self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start))
+                        block.clear()
                 continue
 
             # コメント行 (@sym=... hint だけ拾う)
@@ -269,25 +296,17 @@ class NetlistParser:
                     pending_symbol_hint = line.split('@sym=', 1)[1].strip()
                 continue
 
-            # インラインコメント除去
-            if ';' in line:
-                comment_pos = line.index(';')
-                # 文字列リテラル内でないか簡易チェック
-                line = line[:comment_pos].strip()
-                if not line:
-                    continue
-
             # ディレクティブ行
             if line.startswith('.'):
                 directive = line.lower()
                 if directive == '.end':
                     break
-                self.directives.append(SpiceDirective(text=line))
+                self.directives.append(SpiceDirective(text=line, line_index=i))
                 continue
 
             # K文（結合定数）/ A文（デジタル素子）はディレクティブとして扱う
             if line[0].upper() in ('K', 'A'):
-                self.directives.append(SpiceDirective(text=line))
+                self.directives.append(SpiceDirective(text=line, line_index=i))
                 continue
 
             # U文（opamp/サブサーキット）→ コンポーネントとしてパース
@@ -296,9 +315,10 @@ class NetlistParser:
                 if comp:
                     if pending_symbol_hint:
                         comp.symbol_hint = pending_symbol_hint
+                    comp.line_index = i
                     self.components.append(comp)
                 else:
-                    self.directives.append(SpiceDirective(text=line))
+                    self.directives.append(SpiceDirective(text=line, line_index=i))
                 pending_symbol_hint = ''
                 continue
 
@@ -313,17 +333,18 @@ class NetlistParser:
                     node_pos=parts_check[1], node_neg=parts_check[2],
                     value='0', raw_line=line,
                 )
+                comp.line_index = i
                 self.components.append(comp)
                 pending_symbol_hint = ''
                 continue
             # J文が4パーツ以下で3以外 = ディレクティブとして扱う
             if line[0].upper() == 'J' and len(parts_check) < 5:
-                self.directives.append(SpiceDirective(text=line))
+                self.directives.append(SpiceDirective(text=line, line_index=i))
                 pending_symbol_hint = ''
                 continue
 
             if line[0].upper() in self.TEXT_ELEMENTS and len(parts_check) >= 4:
-                self.directives.append(SpiceDirective(text=line))
+                self.directives.append(SpiceDirective(text=line, line_index=i))
                 # Not understood all the same: the CLI says so.
                 self.unparsed_lines.append((i + 1, line))
                 pending_symbol_hint = ''
@@ -334,15 +355,32 @@ class NetlistParser:
             if comp:
                 if pending_symbol_hint:
                     comp.symbol_hint = pending_symbol_hint
+                comp.line_index = i
                 self.components.append(comp)
             else:
                 # Line did not match any known SPICE element class.
                 # Remember it so the CLI can surface "what got skipped"
                 # to the user instead of silently dropping it.
                 self.unparsed_lines.append((i + 1, line))
+                self.directives.append(SpiceDirective(text=line, line_index=i))
             pending_symbol_hint = ''
 
+        self._normalize_nodes()
+        if block:
+            self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start))
+            self.unparsed_lines.append((len(lines), f'unterminated block: {block[0]}'))
         return self
+
+    def _normalize_nodes(self) -> None:
+        spellings = {'0': '0', 'gnd': '0'}
+
+        def spelling(node):
+            return spellings.setdefault(node.casefold(), node)
+
+        for comp in self.components:
+            for attr in ('node_pos', 'node_neg', 'node_ctrl', 'node_ctrl2', 'node_out'):
+                setattr(comp, attr, spelling(getattr(comp, attr)))
+            comp.extra_nodes = [spelling(node) for node in comp.extra_nodes]
 
     def _parse_component_line(self, line: str) -> Optional[Component]:
         """コンポーネント行をパース"""
@@ -376,6 +414,7 @@ class NetlistParser:
                 if len(parts) >= 6 and _looks_like_pure_node_token(parts[4]):
                     # 4-terminal form with substrate.
                     # parts[4] = substrate, parts[5..] = model + params
+                    extra_nodes = [parts[4]]
                     value = ' '.join(parts[5:])
                 else:
                     # 3-terminal form (no substrate).
@@ -397,13 +436,15 @@ class NetlistParser:
                 node_pos = parts[1]  # Drain
                 node_ctrl = parts[2]  # Gate
                 node_neg = parts[3]  # Source
-                value = parts[5] if len(parts) > 5 else ''
+                extra_nodes = [parts[4]]
+                value = ' '.join(parts[5:])
             elif len(parts) == 5:
                 # Modelless form: M <name> <D> <G> <S> <B>. Same rationale as
                 # the BJT/JFET modelless branch above.
                 node_pos = parts[1]
                 node_ctrl = parts[2]
                 node_neg = parts[3]
+                extra_nodes = [parts[4]]
                 value = ''
             else:
                 return None
@@ -452,7 +493,9 @@ class NetlistParser:
             node_pos = parts[1]
             node_neg = parts[2]
             rest = ' '.join(parts[3:])
-            if 'laplace' in rest.lower() and len(parts) >= 6:
+            if _behavioral_source(rest):
+                value = rest
+            elif 'laplace' in rest.lower() and len(parts) >= 6:
                 # Laplace with control terminals: E out+ out- ctrl+ ctrl- Laplace=...
                 node_ctrl = parts[3]
                 node_ctrl2 = parts[4]
@@ -1390,58 +1433,25 @@ class AscGenerator:
         self.lines.append('Version 4')
         self.lines.append(f'SHEET 1 {sheet_width} {sheet_height}')
 
-        # ワイヤ生成
-        wires = self._generate_wires(placed, node_positions, parser)
-        for w in wires:
-            self.lines.append(f'WIRE {w[0]} {w[1]} {w[2]} {w[3]}')
-
-        # 全端子にスタブワイヤ + FLAGを配置
-        # LTspiceはFLAGがワイヤ端点上にないとピンに接続しない
-        # (C2 exclusion mirrors _generate_wires above.)
-        node_terminal_map: Dict[str, List[Tuple[int, int]]] = {}
-        for pc in placed:
-            comp = pc.component
-            if self._is_raw_directive_component(comp):
-                continue
-            if (comp.comp_type == ComponentType.SUBCIRCUIT
-                    and len(comp.extra_nodes) > 0):
-                continue
-            node_terminal_map.setdefault(comp.node_pos, []).append(pc.terminal1)
-            node_terminal_map.setdefault(comp.node_neg, []).append(pc.terminal2)
-            if pc.terminal3 is not None and comp.node_ctrl:
-                node_terminal_map.setdefault(comp.node_ctrl, []).append(pc.terminal3)
-            if pc.terminal4 is not None and comp.node_ctrl2:
-                node_terminal_map.setdefault(comp.node_ctrl2, []).append(pc.terminal4)
-            if pc.terminal5 is not None and comp.node_out:
-                node_terminal_map.setdefault(comp.node_out, []).append(pc.terminal5)
-
-        ground_nodes = parser.get_ground_nodes()
-
-        # スタブワイヤ端点にFLAGを配置
-        flag_positions = getattr(self, '_flag_positions', {})
-        placed_flags: Set[Tuple[int, int, str]] = set()
-
-        for node_name in node_terminal_map:
-            flag_name = '0' if node_name in ground_nodes else node_name
-            pts = flag_positions.get(node_name, [])
-            for pt in pts:
-                key = (pt[0], pt[1], flag_name)
-                if key not in placed_flags:
-                    placed_flags.add(key)
-                    self.lines.append(f'FLAG {pt[0]} {pt[1]} {flag_name}')
+        pins, pin_groups = self._fallback_pins(placed)
+        wires = self._generate_wires(pins)
+        flags = [(x, y, node) for node, points in self._flag_positions.items()
+                 for x, y in points]
+        if not sheet_layout.same_nodes(pins, wires, flags, pin_groups):
+            # The stub layout could not isolate the intended nets.
+            self._raw_directive_component_ids.update(id(pc.component) for pc in placed)
+            wires, flags = [], []
+        self.lines.extend(f'WIRE {a} {b} {c} {d}' for a, b, c, d in wires)
+        self.lines.extend(f'FLAG {x} {y} {name}' for x, y, name in flags)
+        placed_flags = set(flags)
 
         # シンボル（コンポーネント）
         for pc in placed:
             self._write_symbol(pc)
 
-        # ディレクティブ（.xxx, K文, A文）
         directive_y = sheet_height - 100
-        for i, directive in enumerate(parser.directives):
-            text = directive.text
-            if text:
-                self.lines.append(
-                    f'TEXT 0 {directive_y + i * 32} Left 2 !{text}'
-                )
+        for i, text in enumerate(self._directive_texts(placed, parser)):
+            self.lines.append(f'TEXT 0 {directive_y + i * 32} Left 2 !{text}')
 
         # A文ディレクティブのノード名にFLAGを追加
         # (A文はコンポーネントとして配置されないため、ノードが未登録の場合がある)
@@ -1749,6 +1759,49 @@ class AscGenerator:
             faces += side[2]
         return sheet_layout.Shape(tuple(pins), faces, box, ('R0',))
 
+    def _pin_nodes(self, comp: Component) -> Tuple[str, ...]:
+        if comp.comp_type == ComponentType.SUBCIRCUIT:
+            return tuple(self._subckt_pins(comp))
+        if comp.comp_type in (ComponentType.BJT, ComponentType.MOSFET, ComponentType.JFET):
+            nodes = (comp.node_pos, comp.node_ctrl, comp.node_neg)
+            if id(comp) in self._bodies:
+                nodes += (self._bodies[id(comp)],)
+            return nodes
+        return tuple(n for n in (comp.node_pos, comp.node_neg, comp.node_ctrl,
+                                 comp.node_ctrl2, comp.node_out) if n)
+
+    def _symbol_pins(self, symbol: str, x: int, y: int, turn: str):
+        from .asc_parser import AscParser, AscSymbol
+        kind = symbol.replace(chr(92), '/').split('/')[-1].lower()
+        parser = AscParser(asy_search_dirs=self.asy_search_dirs)
+        return parser.get_component_terminals(
+            AscSymbol(kind, x, y, turn, symbol_path=symbol)) or ()
+
+    def _fallback_pins(self, placed):
+        pins = {}
+        owners = {}
+        pin_groups = {}
+        for pc in placed:
+            comp = pc.component
+            if self._is_raw_directive_component(comp):
+                continue
+            nodes = self._pin_nodes(comp)
+            points = self._symbol_pins(self._symbol_name(comp), pc.x, pc.y, pc.rotation)
+            if len(points) != len(nodes):
+                self._raw_directive_component_ids.add(id(comp))
+                continue
+            pin_groups[id(comp)] = points
+            for point, node in zip(points, nodes):
+                if point in pins and pins[point] != node:
+                    self._raw_directive_component_ids.update((owners[point], id(comp)))
+                pins[point] = node
+                owners[point] = id(comp)
+        active = {point: node for point, node in pins.items()
+                  if owners[point] not in self._raw_directive_component_ids}
+        groups = [points for owner, points in pin_groups.items()
+                  if owner not in self._raw_directive_component_ids]
+        return active, groups
+
     def _sheet_part(self, pc: PlacedComponent) -> Optional[sheet_layout.Part]:
         """``pc`` for the sheet layout, or None when its symbol is not known there."""
         comp = pc.component
@@ -1763,16 +1816,9 @@ class AscGenerator:
             shape = own[1] if own is not None else self._subckt_shape(comp)
             if shape is None:
                 return None
-            nodes = tuple(self._subckt_pins(comp))
         elif shape is None:
             return None
-        elif comp.comp_type in (ComponentType.BJT, ComponentType.MOSFET, ComponentType.JFET):
-            nodes = (comp.node_pos, comp.node_ctrl, comp.node_neg)
-            if id(comp) in self._bodies:
-                nodes += (self._bodies[id(comp)],)
-        else:
-            nodes = tuple(n for n in (comp.node_pos, comp.node_neg, comp.node_ctrl,
-                                      comp.node_ctrl2, comp.node_out) if n)
+        nodes = self._pin_nodes(comp)
         if len(nodes) != len(shape.pins):
             return None
         drawn = self._local_symbols.get(id(comp))
@@ -1786,6 +1832,13 @@ class AscGenerator:
             value=value,
             source=comp.comp_type in (ComponentType.VOLTAGE, ComponentType.CURRENT),
         )
+
+    def _directive_texts(self, placed, parser, excluded=()):
+        texts = [(pc.component.line_index, pc.component.raw_line) for pc in placed
+                 if self._is_raw_directive_component(pc.component)]
+        texts += [(d.line_index, d.text) for d in parser.directives
+                  if d.text and id(d) not in excluded]
+        return [text for _, text in sorted(texts)]
 
     def _readable_sheet(self, placed: List[PlacedComponent],
                         parser: NetlistParser) -> Optional[str]:
@@ -1814,6 +1867,36 @@ class AscGenerator:
         sheet = sheet_layout.draw_sheet(parts)
         if sheet is None:
             return None
+        actual = {}
+        pin_groups = []
+        for index, (part, at) in enumerate(zip(parts, sheet.parts)):
+            if index < len(drawn):
+                comp = drawn[index].component
+                symbol = self._symbol_name(comp)
+                if id(comp) in self._own_subcircuits:
+                    points = tuple((at.x + x, at.y + y) for x, y in
+                                   (sheet_layout._turned(p, at.turn) for p in part.shape.pins))
+                else:
+                    points = self._symbol_pins(symbol, at.x, at.y, at.turn)
+            else:
+                symbol = devices[index - len(drawn)][0]
+                all_points = set(self._symbol_pins(symbol, at.x, at.y, at.turn))
+                points = tuple((at.x + x, at.y + y) for x, y in
+                               (sheet_layout._turned(p, at.turn) for p in part.shape.pins))
+                if not set(points) <= all_points:
+                    return None
+                if any(sheet_layout._on(pin, wire)
+                       for pin in all_points - set(points) for wire in sheet.wires):
+                    return None
+            pin_groups.append(points)
+            if len(points) != len(part.nodes):
+                return None
+            for point, node in zip(points, part.nodes):
+                if point in actual and actual[point] != node:
+                    return None
+                actual[point] = node
+        if not sheet_layout.same_nodes(actual, sheet.wires, sheet.flags, pin_groups):
+            return None
         # What was drawn, for netlist_to_schemdraw: each part's symbol kind.
         kinds = [self._symbol_name(pc.component).replace('\\', '/').split('/')[-1].lower()
                  for pc in drawn]
@@ -1832,10 +1915,7 @@ class AscGenerator:
             lines.append(f'SYMBOL {symbol} {at.x} {at.y} {at.turn}')
             lines += at.windows + attributes
         left, _top, right, bottom = sheet.bounds
-        texts = [pc.component.raw_line for pc in placed
-                 if self._is_raw_directive_component(pc.component)]
-        texts += [d.text for d in parser.directives
-                  if d.text and id(d) not in gates]
+        texts = self._directive_texts(placed, parser, gates)
         # A symbol does not show these parameters.
         texts = ['!' + text for text in texts]
         for pc in drawn:
@@ -1924,10 +2004,10 @@ class AscGenerator:
             # LTspice writes the source as the body; a VDMOS may leave it out.
             kept = extra == [parts[3]] or (not extra and kind.startswith('vdmos'))
             if not kept and len(extra) == 1 and kind in ('nmos', 'pmos') and not comp.symbol_hint:
-                self._bodies[id(comp)] = extra[0]
+                self._bodies[id(comp)] = comp.extra_nodes[0]
                 return f'{kind}4', ' '.join(parts[model_at:])
         elif comp.comp_type == ComponentType.BJT:
-            kept = extra in ([], ['0'])
+            kept = not extra
         else:
             kept = not extra
         symbol = self._LOCAL_MODEL_SYMBOLS[comp.comp_type].get(kind)
@@ -1949,8 +2029,17 @@ class AscGenerator:
         comp = pc.component
         if self._should_emit_subckt_as_raw_directive(pc, directives):
             return True
+        if (comp.comp_type == ComponentType.SUBCIRCUIT
+                and id(comp) not in self._own_subcircuits
+                and id(comp) not in self._universal_opamps
+                and any('=' in token for token in comp.raw_line.split())):
+            return True
         if not comp.raw_line:
             return False
+        if comp.comp_type in (ComponentType.VCVS, ComponentType.VCCS) and (
+            not comp.node_ctrl or _behavioral_source(' '.join(comp.raw_line.split()[3:]))
+        ):
+            return True
         if comp.comp_type not in {
             ComponentType.BJT,
             ComponentType.MOSFET,
@@ -1959,7 +2048,14 @@ class AscGenerator:
         }:
             return False
         if not {t.lower() for t in comp.raw_line.split()[3:]} & model_types.keys():
-            return False
+            if comp.comp_type == ComponentType.MOSFET:
+                return bool(comp.extra_nodes and (
+                    comp.extra_nodes[0].casefold() != comp.node_neg.casefold()
+                    or (comp.value and not comp.symbol_hint)
+                ))
+            if comp.comp_type == ComponentType.BJT:
+                return bool(comp.extra_nodes or len(comp.raw_line.split()) > 5)
+            return bool(comp.extra_nodes)
         drawn = self._local_model_symbol(comp, model_types)
         if drawn is None:
             return True
@@ -1968,9 +2064,6 @@ class AscGenerator:
 
     def _is_raw_directive_component(self, comp: Component) -> bool:
         return id(comp) in getattr(self, '_raw_directive_component_ids', set())
-
-    def _is_raw_directive_subckt(self, comp: Component) -> bool:
-        return self._is_raw_directive_component(comp)
 
     # Opampモデル名 → LTSpiceシンボルパス
     OPAMP_SYMBOL_MAP = {
@@ -2045,72 +2138,7 @@ class AscGenerator:
         """コンポーネントシンボルを書き出す"""
         comp = pc.component
         if self._is_raw_directive_component(comp):
-            self.lines.append(f'TEXT {pc.x} {pc.y} Left 2 !{comp.raw_line}')
             return
-        sym_name = self.SYMBOL_MAP.get(comp.comp_type, 'res')
-
-        # SUBCIRCUIT (X-class, including unknown vendor symbols): emit the
-        # original symbol name so a round-trip preserves the SYMBOL line.
-        # The netlist's X§<name> prefix is the asc_parser convention for
-        # "this was a vendor symbol whose InstName did not start with X";
-        # strip it so the InstName reads correctly in the new .asc.
-        if comp.comp_type == ComponentType.SUBCIRCUIT:
-            sym_name = self._symbol_name(comp)
-            self.lines.append(f'SYMBOL {sym_name} {pc.x} {pc.y} {pc.rotation}')
-            self._write_attributes(comp)
-
-            # Emit one FLAG per pin at the EXACT offset reported by
-            # AsyParser.get_terminal_offsets(<sym>, <rotation>). asc_parser
-            # uses the same lookup on re-extraction, so the pin-to-node
-            # mapping survives intact — provided the .asy file is on the
-            # LTspice library search path. Without a matching .asy, generate()
-            # normally emits the original X-line as a raw SPICE directive.
-            #
-            # Imported here to avoid a top-level circular import; this
-            # path is only hit for SUBCIRCUITs.
-            all_pins = self._subckt_pins(comp)
-            offsets = self._subckt_terminal_offsets(comp, pc.rotation)
-
-            if offsets and len(offsets) >= len(all_pins):
-                # .asy lookup succeeded — place each FLAG at the canonical
-                # pin location. asc_parser will pick the same coordinates
-                # on re-extraction, so node names round-trip exactly.
-                for i, node in enumerate(all_pins):
-                    ox, oy = offsets[i]
-                    fx = pc.x + ox
-                    fy = pc.y + oy
-                    flag_name = '0' if node == '0' or node.lower() == 'gnd' else node
-                    # 1-unit stub wire so the FLAG endpoint is a wire
-                    # endpoint (LTspice convention: FLAGs only attach to
-                    # wire endpoints).
-                    self.lines.append(f'WIRE {fx} {fy} {fx+8} {fy}')
-                    self.lines.append(f'FLAG {fx} {fy} {flag_name}')
-            elif all_pins:
-                # Defensive fallback for direct _write_symbol callers that did
-                # not run generate()'s raw-directive classifier first.
-                DX = 32
-                DY = 16
-                seen_flags: Set[Tuple[int, int, str]] = set()
-                seen_wires: Set[Tuple[int, int, int, int]] = set()
-                for i, node in enumerate(all_pins):
-                    fx = pc.x + DX
-                    fy = pc.y + DY * (i + 1)
-                    flag_name = '0' if node == '0' or node.lower() == 'gnd' else node
-                    # Long horizontal wire to give the FLAG a wire endpoint
-                    # to attach to (LTspice convention).  Far end shifted by
-                    # i so multiple stubs at the same y don't merge.
-                    far_x = pc.x + DX + 200 + i * 4
-                    far_y = fy
-                    w = (fx, fy, far_x, far_y)
-                    if w not in seen_wires:
-                        seen_wires.add(w)
-                        self.lines.append(f'WIRE {fx} {fy} {far_x} {far_y}')
-                    k = (fx, fy, flag_name)
-                    if k not in seen_flags:
-                        seen_flags.add(k)
-                        self.lines.append(f'FLAG {fx} {fy} {flag_name}')
-            return
-
         sym_name = self._symbol_name(comp)
         drawn = getattr(self, '_local_symbols', {}).get(id(comp))
 
@@ -2131,6 +2159,7 @@ class AscGenerator:
             self.lines.append(f'SYMATTR InstName {name}')
             own = getattr(self, '_own_subcircuits', {}).get(id(comp))
             if own is not None:
+                self.lines.append(f'SYMATTR Value {comp.value}')
                 if own[2]:
                     self.lines.append(f'SYMATTR SpiceLine {own[2]}')
                 return
@@ -2167,41 +2196,14 @@ class AscGenerator:
                 else:
                     self.lines.append(f'SYMATTR Value2 {value2}')
 
-    def _generate_wires(self, placed: List[PlacedComponent],
-                         node_positions: Dict[str, NodePosition],
-                         parser: NetlistParser) -> List[Tuple[int, int, int, int]]:
-        """ワイヤ（配線）を生成 — FLAG + ピンスタブ方式
-
-        FLAGはワイヤ端点上にないとLTspiceがピンに接続しない。
-        各ピンから短いスタブワイヤを引き、その端点にFLAGを配置する。
-        スタブは全て同じ方向（下向き16px）で、交差を最小限に。
-        """
+    def _generate_wires(self, pins: Dict[Tuple[int, int], str]) -> List[Tuple[int, int, int, int]]:
+        """Place one labelled stub at each actual symbol pin."""
         wires = []
         wire_set = set()
-        self._flag_positions = {}  # node_name -> list of (x, y) for FLAG
-
-        # 全ピン位置を収集
-        # C2: multi-pin SUBCIRCUITs are isolated (see _place_component) and
-        # emit their own FLAG+WIRE grid in _write_symbol. Exclude them here
-        # so the auto-router does not connect their nominal terminals back
-        # to regular nodes (which would create spurious wire endpoints
-        # near isolated SYMBOLs and defeat the isolation).
-        node_pins: Dict[str, List[Tuple[int, int]]] = {}
-        for pc in placed:
-            comp = pc.component
-            if self._is_raw_directive_subckt(comp):
-                continue
-            if (comp.comp_type == ComponentType.SUBCIRCUIT
-                    and len(comp.extra_nodes) > 0):
-                continue
-            node_pins.setdefault(comp.node_pos, []).append(pc.terminal1)
-            node_pins.setdefault(comp.node_neg, []).append(pc.terminal2)
-            if pc.terminal3 is not None and comp.node_ctrl:
-                node_pins.setdefault(comp.node_ctrl, []).append(pc.terminal3)
-            if pc.terminal4 is not None and comp.node_ctrl2:
-                node_pins.setdefault(comp.node_ctrl2, []).append(pc.terminal4)
-            if pc.terminal5 is not None and comp.node_out:
-                node_pins.setdefault(comp.node_out, []).append(pc.terminal5)
+        self._flag_positions = {}
+        node_pins = {}
+        for point, node in pins.items():
+            node_pins.setdefault(node, []).append(point)
 
         # 全ピン座標と全ワイヤセグメントを追跡
         all_pin_coords = set()
@@ -2229,7 +2231,7 @@ class AscGenerator:
                 if point_on_segment(stub_end[0], stub_end[1], *seg):
                     return False
             # 新スタブワイヤが既存のスタブ端点を通過しないか
-            for seg_end in occupied_points - all_pin_coords:
+            for seg_end in occupied_points - {pt}:
                 if point_on_segment(seg_end[0], seg_end[1],
                                    pt[0], pt[1], stub_end[0], stub_end[1]):
                     return False
@@ -2301,7 +2303,8 @@ class NetlistToAsc:
     """ネットリスト → ASC変換の統合インターフェース"""
 
     def __init__(self, asy_search_dirs: Optional[List[str]] = None,
-                 own_symbols: Optional[Dict[str, str]] = None):
+                 own_symbols: Optional[Dict[str, str]] = None,
+                 title_mode: str = 'guess'):
         """Initialize converter.
 
         Args:
@@ -2310,7 +2313,7 @@ class NetlistToAsc:
                 Falls back to the ``LTSPICE_ASY_SEARCH_PATH`` env var
                 (os.pathsep-separated) when None.
         """
-        self.parser = NetlistParser()
+        self.parser = NetlistParser(title_mode)
         self.layouter = CircuitLayouter()
         self.generator = AscGenerator()
         # A dict takes the symbol files the sheet needs; None asks for none.

@@ -13,7 +13,7 @@ REST = "V1 in 0 1\nR1 in out 1k\nC1 out 0 1n\n.tran 1m\n.end\n"
 TITLES = [
     "Buck converter 12 V", "Colpitts oscillator test", "Relay driver circuit", "LC filter",
     "Voltage doubler", "Diode in 5 V circuit", "RC low pass", "Low-pass filter 1 kHz",
-    "Half bridge 100 V", "Ideal transformer demo", "Differential pair in bipolar", "MOSFET switch test",
+    "Half bridge 100 V", "Ideal transformer demo", "MOSFET switch test",
     "Error amplifier 3", "Simple test", "Emitter follower", "Transformer test", "Kelvin sensing demo",
     "Gain stage out 2", "Current mirror", "Inverter 3 phase", "Output stage", "X-ray tube supply",
     "Q factor test", "Class D amplifier", "Five resistors in parallel", "JFET source follower",
@@ -33,6 +33,12 @@ def test_a_title_is_no_part(title: str) -> None:
     assert [c.name for c in parser.components] == ["V1", "R1", "C1"]
     assert parser.title == title
     assert _count_components(f"{title}\n{REST}") == 3
+
+
+def test_a_title_shaped_like_a_diode_requires_deck_mode() -> None:
+    text = f"Differential pair in bipolar\n{REST}"
+    assert NetlistParser().parse_string(text).components[0].name == "Differential"
+    assert NetlistParser("deck").parse_string(text).components[0].name == "V1"
 
 
 @pytest.mark.parametrize("part", PARTS)

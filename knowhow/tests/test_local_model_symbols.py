@@ -60,6 +60,10 @@ def _cards(netlist: str) -> dict[str, list[str]]:
 def test_a_local_model_device_is_drawn(case: str) -> None:
     line, model, symbol, value = DRAWN[case]
     asc = netlist_to_asc(_netlist(line, model))
+    if case == "npn_grounded_substrate":
+        assert f"!{line}" in asc
+        assert line in asc_to_netlist(asc, use_ltspice=False).splitlines()
+        return
     assert f"SYMBOL {symbol} " in asc
     assert f"SYMATTR InstName {line.split()[0]}" in asc
     assert f"SYMATTR Value {value}" in asc.splitlines()

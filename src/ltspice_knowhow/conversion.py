@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 
-def netlist_to_schemdraw(netlist: str, name: str = "circuit") -> str:
+def netlist_to_schemdraw(netlist: str, name: str = "circuit", title_mode: str = "guess") -> str:
     """Convert a SPICE netlist to a runnable schemdraw Python script.
 
     Generates a Python script that draws the circuit using schemdraw, with
@@ -23,7 +23,7 @@ def netlist_to_schemdraw(netlist: str, name: str = "circuit") -> str:
         Runnable Python script that generates a PDF schematic.
     """
     from .parser.cir_to_schemdraw import CirToSchemdraw
-    converter = CirToSchemdraw()
+    converter = CirToSchemdraw(title_mode)
     return converter.convert_string(netlist, name)
 
 
@@ -47,7 +47,7 @@ def schemdraw_to_netlist(script: str, title: str = "circuit") -> str:
 
 
 def netlist_to_asc(netlist: str,
-                   asy_search_dirs=None) -> str:
+                   asy_search_dirs=None, title_mode: str = "guess") -> str:
     """Convert a SPICE netlist (.cir) to an LTspice schematic (.asc) text.
 
     Args:
@@ -60,11 +60,11 @@ def netlist_to_asc(netlist: str,
         LTspice .asc schematic text.
     """
     from .parser.netlist_to_asc import NetlistToAsc
-    converter = NetlistToAsc(asy_search_dirs=asy_search_dirs)
+    converter = NetlistToAsc(asy_search_dirs=asy_search_dirs, title_mode=title_mode)
     return converter.convert_string(netlist)
 
 
-def netlist_to_sheet(netlist: str, asy_search_dirs=None) -> dict:
+def netlist_to_sheet(netlist: str, asy_search_dirs=None, title_mode: str = "guess") -> dict:
     """Convert a SPICE netlist to a schematic and the symbol files it needs.
 
     As :func:`netlist_to_asc`, and the netlist's own subcircuits are drawn as
@@ -73,7 +73,7 @@ def netlist_to_sheet(netlist: str, asy_search_dirs=None) -> dict:
     """
     from .parser.netlist_to_asc import NetlistToAsc
     symbols: dict[str, str] = {}
-    converter = NetlistToAsc(asy_search_dirs=asy_search_dirs, own_symbols=symbols)
+    converter = NetlistToAsc(asy_search_dirs=asy_search_dirs, own_symbols=symbols, title_mode=title_mode)
     return {"asc": converter.convert_string(netlist), "symbols": symbols}
 
 

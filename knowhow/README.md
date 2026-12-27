@@ -101,3 +101,18 @@ The files under `knowhow/` and `src/ltspice_knowhow/` are MIT
 The code came from the author's own Radia repository (November 2026), which
 no longer contains it, and from the author's own earlier MCP server.
 `PROVENANCE.md` lists what moved, what was renamed and what stayed behind.
+
+
+### Netlist fidelity
+
+For netlist conversion and circuit lint, set `title_mode="deck"`
+to consume the first line as a SPICE title or `title_mode="fragment"` to
+parse it as circuit text. The default `"guess"` keeps device-shaped first
+lines and circuit lint flags the ambiguity. The CLI exposes the same modes
+with `--title-mode`.
+
+The ASC converter preserves unsupported cards and conditional blocks as
+active SPICE text. Schemdraw conversion raises a `ValueError` naming cards
+that it cannot represent. Topology comparison checks pin-aware connectivity,
+including supported current-controlled devices. Unsupported syntax or a
+search limit yields `equivalent=false` with a reason in `detail`.

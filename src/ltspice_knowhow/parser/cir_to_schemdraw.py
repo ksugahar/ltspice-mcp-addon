@@ -45,8 +45,8 @@ def _sanitize_label(text: str) -> str:
 class CirToSchemdraw:
     """SPICE netlist → schemdraw script converter"""
 
-    def __init__(self):
-        self.parser = NetlistParser()
+    def __init__(self, title_mode: str = "guess"):
+        self.parser = NetlistParser(title_mode)
         self.lines: List[str] = []
         self._text = ''
 
@@ -95,9 +95,22 @@ class CirToSchemdraw:
         from .netlist_to_asc import NetlistToAsc
         from .sheet_to_schemdraw import body
         # Own subcircuits are drawn as blocks, as netlist_to_sheet does.
-        converter = NetlistToAsc(own_symbols={})
+        converter = NetlistToAsc(own_symbols={}, title_mode=self.parser.title_mode)
         converter.convert_string(self._text)
         sheet = getattr(converter.generator, 'last_sheet', None)
+        drawn = {part.name.casefold() for part in sheet[1]} if sheet else set()
+        missing = [c.name for c in converter.parser.components if c.name.casefold() not in drawn]
+        for directive in converter.parser.directives:
+            if not directive.text:
+                continue
+            keyword = directive.text.split()[0]
+            if not keyword.startswith('.') and keyword[0].upper() != 'K':
+                if keyword.casefold() not in drawn:
+                    missing.append(keyword)
+            elif keyword.lower() == '.if':
+                missing.append(directive.text.replace(chr(92) + 'n', ' / '))
+        if missing:
+            raise ValueError('Cannot draw: ' + ', '.join(dict.fromkeys(missing)))
         if sheet is None:
             raise ValueError('the auto-layout cannot draw this netlist '
                              '(too many parts, or a symbol it does not know)')

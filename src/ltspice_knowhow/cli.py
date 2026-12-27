@@ -90,7 +90,7 @@ def write_text(path: Path, content: str, fmt: str) -> None:
 def convert(src_text: str, src_fmt: str, dst_fmt: str,
             name: str = 'circuit',
             asy_search_dirs: Optional[List[str]] = None,
-            use_ltspice=None) -> str:
+            use_ltspice=None, title_mode: str = "guess") -> str:
     """Dispatch any-to-any conversion.
 
     src_fmt / dst_fmt ∈ {asc, cir, py}.
@@ -118,10 +118,10 @@ def convert(src_text: str, src_fmt: str, dst_fmt: str,
         if dst_fmt == 'asc':
             # NetlistToAsc reads asy_search_dirs at construction time
             from .parser.netlist_to_asc import NetlistToAsc
-            converter = NetlistToAsc(asy_search_dirs=asy_search_dirs)
+            converter = NetlistToAsc(asy_search_dirs=asy_search_dirs, title_mode=title_mode)
             return converter.convert_string(src_text)
         if dst_fmt == 'py':
-            return conversion.netlist_to_schemdraw(src_text, name)
+            return conversion.netlist_to_schemdraw(src_text, name, title_mode)
         raise ValueError(f'unsupported target format: {dst_fmt}')
 
     # PY -> *
@@ -200,7 +200,7 @@ def cmd_convert(args) -> int:
             result = convert(src_text, src_fmt, tgt_fmt,
                              name=inp.stem,
                              asy_search_dirs=args.asy_dir,
-                             use_ltspice=args.use_ltspice)
+                             use_ltspice=args.use_ltspice, title_mode=args.title_mode)
             write_text(out_path, result, tgt_fmt)
             print(f'{inp} -> {out_path}  ({len(result)} bytes)')
 
@@ -234,7 +234,7 @@ def _warn_unparsed_lines(inp: Path, src_text: str, src_fmt: str, args) -> None:
             netlist_text = NetlistExtractor(ap).extract()
         else:  # cir
             netlist_text = src_text
-        np_parser = NetlistParser()
+        np_parser = NetlistParser(args.title_mode if src_fmt == "cir" else "guess")
         np_parser.parse_string(netlist_text)
         for lno, line in np_parser.unparsed_lines:
             msg = _format_unparsed_line(lno, line)
@@ -275,6 +275,9 @@ def _append_topology_warning(nl_before: str, nl_after: str,
     equal, ti = topology_equivalent(nl_before, nl_after)
     if equal:
         info.append('topology (connectivity) preserved on round-trip')
+        return
+    if ti.get('reason'):
+        warn.append(f'Topology comparison inconclusive: {ti["reason"]}')
         return
     detail = ''
     if ti['pin_incidences_a'] != ti['pin_incidences_b']:
@@ -625,6 +628,7 @@ def _looks_like_standard_model(name: str) -> bool:
 def check_text(src_text: str, src_fmt: str,
                 asy_search_dirs: Optional[List[str]] = None,
                 use_ltspice=False,
+                title_mode: str = "guess",
                 ) -> Tuple[List[str], List[str]]:
     """Run --check logic on in-memory text (no path / no file I/O).
 
@@ -722,6 +726,12 @@ def check_text(src_text: str, src_fmt: str,
             warn.append(w)
 
     elif src_fmt == 'cir':
+        if title_mode not in ('deck', 'fragment', 'guess'):
+            raise ValueError('title_mode must be deck, fragment or guess')
+        if title_mode == 'deck':
+            src_text = '*\n' + '\n'.join(src_text.strip().splitlines()[1:])
+        elif title_mode == 'fragment':
+            src_text = '*\n' + src_text
         n1 = _count_components(src_text)
         info.append(f'netlist: {n1} components')
         from .parser.netlist_to_asc import NetlistToAsc, NetlistParser
@@ -729,6 +739,8 @@ def check_text(src_text: str, src_fmt: str,
         # are the #1 cause of bug reports that we cannot reproduce).
         np_parser = NetlistParser()
         np_parser.parse_string(src_text)
+        if np_parser.ambiguous_title:
+            warn.append('Ambiguous first line kept as a device card. Set title_mode to deck or fragment.')
         for lno, line in np_parser.unparsed_lines:
             warn.append(_format_unparsed_line(lno, line))
 
@@ -757,13 +769,13 @@ def check_text(src_text: str, src_fmt: str,
 
 
 def _check_one(path: Path, asy_search_dirs: List[str],
-               use_ltspice=False) -> Tuple[List[str], List[str]]:
+               use_ltspice=False, title_mode: str = "guess") -> Tuple[List[str], List[str]]:
     """File-based wrapper around :func:`check_text` (used by the CLI)."""
     src_fmt = detect_format(path)
     if src_fmt is None:
         return [], [f'unknown source extension {path.suffix!r}']
     return check_text(read_text(path), src_fmt, asy_search_dirs,
-                      use_ltspice=use_ltspice)
+                      use_ltspice=use_ltspice, title_mode=title_mode)
 
 
 def cmd_check(args) -> int:
@@ -781,7 +793,7 @@ def cmd_check(args) -> int:
             # LTspice backend only with an explicit --use-ltspice.
             _check_uls = args.use_ltspice if args.use_ltspice is not None else False
             info, warn = _check_one(inp, args.asy_dir,
-                                    use_ltspice=_check_uls)
+                                    use_ltspice=_check_uls, title_mode=args.title_mode)
             print(f'== {inp} ==')
             for m in info:
                 print(f'  [ok]   {m}')
@@ -984,6 +996,8 @@ Examples:
         '--traceback', action='store_true',
         help='print full Python traceback on errors',
     )
+    p.add_argument('--title-mode', choices=('deck', 'fragment', 'guess'), default='guess',
+                   help='interpret the first line of SPICE input (default: guess)')
     p.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     return p
 

@@ -1619,6 +1619,15 @@ class NetlistExtractor:
                 params = f' {value}' if value else ''
                 return f'{name} {" ".join(slots)} {model_name}{params}'.strip()
 
+        if sym.symbol_type in ('nmos4', 'pmos4'):
+            nodes = ' '.join(self._get_node_at(t) for t in terms)
+            return f'{name} {nodes} {model}'.strip()
+
+        if name.upper().startswith('X') and sym.spice_line:
+            nodes = ' '.join(self._get_node_at(t) for t in terms)
+            sub_model = sym.spice_model or value or sym.symbol_type
+            return f'{name} {nodes} {sub_model} {sym.spice_line}'.strip()
+
         if len(terms) > 3:
             nodes = [self._get_node_at(t) for t in terms]
 
@@ -1664,7 +1673,7 @@ class NetlistExtractor:
             # extractor produces a 2-token line like ``X10 N031`` which
             # NetlistParser drops as too-short.
             if name and name[0].upper() == 'X':
-                sub_model = sym.spice_model or sym.symbol_type
+                sub_model = sym.spice_model or (value if sym.symbol_type.startswith('sub_') else '') or sym.symbol_type
                 return f'{name} {node1} {sub_model}'.strip()
             return f'{name} {node1} {value}'.strip()
 
@@ -1700,7 +1709,7 @@ class NetlistExtractor:
                 # X-prefixed name already signals a subcircuit invocation
                 # (see name-remap above).
                 if name and name[0].upper() == 'X':
-                    sub_model = sym.spice_model or sym.symbol_type
+                    sub_model = sym.spice_model or (value if sym.symbol_type.startswith('sub_') else '') or sym.symbol_type
                     return f'{name} {node1} {node2} {sub_model}'.strip()
                 return f'{name} {node1} {node2} {value}'.strip()
 

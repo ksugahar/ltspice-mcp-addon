@@ -496,7 +496,9 @@ class SchemdrawToCir:
                 first = text[0]
                 if text.startswith('SPICELINE:'):
                     self.raw_spice_lines.append(text[len('SPICELINE:'):])
-                elif first == '.' or first.upper() in ('K', 'A'):
+                elif (first == '.' or
+                      first.upper() == 'K' and len(text.split()) >= 4 or
+                      first.upper() == 'A' and len(text.split()) >= 10):
                     self.directives.append(text)
                 elif text.startswith('NODE:'):
                     node_names_found.append(text[5:])

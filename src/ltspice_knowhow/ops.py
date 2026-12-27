@@ -29,18 +29,18 @@ def _format(fmt: str) -> str:
     return value
 
 
-def circuit_netlist_to_asc(netlist: str, asy_search_dirs: list[str] | None = None) -> str:
+def circuit_netlist_to_asc(netlist: str, asy_search_dirs: list[str] | None = None, title_mode: str = "guess") -> str:
     """Convert a SPICE netlist to LTspice .asc schematic text with automatic placement."""
-    return netlist_to_asc(netlist, asy_search_dirs=asy_search_dirs)
+    return netlist_to_asc(netlist, asy_search_dirs=asy_search_dirs, title_mode=title_mode)
 
 
-def circuit_netlist_to_sheet(netlist: str, asy_search_dirs: list[str] | None = None) -> dict[str, Any]:
+def circuit_netlist_to_sheet(netlist: str, asy_search_dirs: list[str] | None = None, title_mode: str = "guess") -> dict[str, Any]:
     """Convert a SPICE netlist to a schematic that draws its own subcircuits as blocks.
 
     Returns ``asc`` and ``symbols`` (file name to text). Save every symbol file
     in the folder of the .asc, or LTspice finds no symbol.
     """
-    return netlist_to_sheet(netlist, asy_search_dirs=asy_search_dirs)
+    return netlist_to_sheet(netlist, asy_search_dirs=asy_search_dirs, title_mode=title_mode)
 
 
 def circuit_asc_to_netlist(asc_text: str, asy_search_dirs: list[str] | None = None) -> str:
@@ -52,12 +52,13 @@ def circuit_asc_to_netlist(asc_text: str, asy_search_dirs: list[str] | None = No
     return asc_to_netlist(asc_text, use_ltspice=False, asy_search_dirs=asy_search_dirs)
 
 
-def circuit_netlist_to_schemdraw(netlist: str, name: str = "circuit") -> str:
+def circuit_netlist_to_schemdraw(netlist: str, name: str = "circuit", title_mode: str = "guess") -> str:
     """Convert a SPICE netlist to a Schemdraw Python script drawn with the same layout."""
-    return netlist_to_schemdraw(netlist, name)
+    return netlist_to_schemdraw(netlist, name, title_mode)
 
 
-def circuit_check_circuit(text: str, fmt: str = "cir", asy_search_dirs: list[str] | None = None) -> dict[str, Any]:
+def circuit_check_circuit(text: str, fmt: str = "cir", asy_search_dirs: list[str] | None = None,
+                          title_mode: str = "guess") -> dict[str, Any]:
     """Lint .asc, .cir or Schemdraw text and check that a round trip keeps the topology.
 
     ``fmt`` is ``asc``, ``cir`` or ``py``. Returns ``info`` and ``warnings``;
@@ -65,7 +66,8 @@ def circuit_check_circuit(text: str, fmt: str = "cir", asy_search_dirs: list[str
     """
     from .cli import check_text
 
-    info, warnings = check_text(text, _format(fmt), asy_search_dirs=asy_search_dirs, use_ltspice=False)
+    info, warnings = check_text(text, _format(fmt), asy_search_dirs=asy_search_dirs, use_ltspice=False,
+                                title_mode=title_mode)
     return {"ok": not warnings, "format": _format(fmt), "info": list(info), "warnings": list(warnings)}
 
 
