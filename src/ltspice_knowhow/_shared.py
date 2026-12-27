@@ -84,7 +84,7 @@ def repair_sheet_bytes(raw: bytes) -> tuple[str, bytes]:
         text = body.decode(codec)
     except UnicodeDecodeError as exc:
         raise ValueError(f"damaged {codec} text at byte {exc.start}") from exc
-    if not re.match(r"version\s+\d[\d.]*\s*\n\s*sheet\s+\d+\s+-?\d+\s+-?\d+\s", text, re.IGNORECASE):
+    if not re.match(r"version\s+\d[\d.]*\s*\n\s*sheet[ \t]+\d+[ \t]+-?\d+[ \t]+-?\d+\s*?(\n|$)", text, re.IGNORECASE):
         raise ValueError("not an LTspice sheet: it does not start with a Version and a SHEET line")
     if codec == "latin-1" and _NOT_LATIN1.search(raw):
         raise ValueError("8-bit text in an encoding that cannot be told, such as Shift-JIS or damaged UTF-8: "

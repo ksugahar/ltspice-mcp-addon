@@ -87,7 +87,7 @@ def test_text_of_an_unclear_encoding_is_reported_and_left(name, tmp_path, capsys
     assert path.read_bytes() == UNCLEAR[name] and os.listdir(tmp_path) == ["a.asc"]
 
 
-@pytest.mark.parametrize("first", ["Version history", "Version 4\nSheet music"])
+@pytest.mark.parametrize("first", ["Version history", "Version 4\nSheet music", "Version 4\nSheet 1\n2\n3"])
 def test_a_text_that_only_begins_like_a_sheet_is_left(first, tmp_path) -> None:
     path = tmp_path / "not.asc"
     path.write_bytes(f"{first}: café\n".encode("utf-8"))
@@ -179,6 +179,52 @@ def test_a_locked_temporary_file_does_not_stop_the_restoring(tmp_path, monkeypat
     held[0].close()
     assert path.read_bytes() == BROKEN["utf-8"] and not (tmp_path / "a.asc.bak").exists()
     assert ".tmp was left behind" in capsys.readouterr().err
+
+
+def test_names_that_only_windows_paths_take_for_equal_are_two_sheets(tmp_path, capsys) -> None:
+    for name in ("10\u03a9.asc", "10\u2126.asc"):
+        (tmp_path / name).write_bytes(BROKEN["utf-8"])
+    assert len(os.listdir(tmp_path)) == 2
+    assert cli.main(["--fix-encoding", str(tmp_path)]) == 0
+    assert "2 .asc file(s), 2 found to fix, 0 failed" in capsys.readouterr().out
+
+
+def test_an_empty_sheet_without_a_last_newline_is_a_sheet() -> None:
+    raw = b"Version 4\nSHEET 1 880 680"
+    assert repair_sheet_bytes(codecs.BOM_UTF8 + raw)[1] == raw
+
+
+@pytest.mark.parametrize("first", [OSError, KeyboardInterrupt])
+def test_a_second_interrupt_says_where_the_original_is(first, tmp_path, monkeypatch, capsys) -> None:
+    path, real, calls = tmp_path / "a.asc", cli._move, []
+    path.write_bytes(BROKEN["utf-8"])
+
+    def stop(src, dst):
+        calls.append(src)
+        if len(calls) > 1:
+            raise first if len(calls) == 2 else KeyboardInterrupt
+        real(src, dst)
+    monkeypatch.setattr(cli, "_move", stop)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["--fix-encoding", str(path)])
+    assert "The original is in a.asc.bak" in capsys.readouterr().err
+    assert (tmp_path / "a.asc.bak").read_bytes() == BROKEN["utf-8"] and os.listdir(tmp_path) == ["a.asc.bak"]
+
+
+def test_an_interrupt_after_the_last_step_claims_no_leftover(tmp_path, monkeypatch, capsys) -> None:
+    path, real = tmp_path / "a.asc", cli._move
+    path.write_bytes(BROKEN["utf-8"])
+
+    def late(src, dst):
+        real(src, dst)
+        if str(src).endswith(".tmp"):
+            raise KeyboardInterrupt
+    monkeypatch.setattr(cli, "_move", late)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["--fix-encoding", str(path)])
+    said = capsys.readouterr().err
+    assert "left behind" not in said and "The original is in a.asc.bak" in said
+    assert path.read_bytes() == repair_sheet_bytes(BROKEN["utf-8"])[1]
 
 
 def test_a_folder_that_cannot_be_read_is_reported(tmp_path, monkeypatch, capsys) -> None:

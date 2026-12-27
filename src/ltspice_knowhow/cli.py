@@ -954,17 +954,23 @@ def _replace_keeping_backup(path: Path, old: bytes, new: bytes) -> Path:
             # An interrupt can come after the move and before ``moved`` is set.
             if moved or backup.exists() and os.path.samestat(backup.stat(), before):
                 _move(backup, path)
-        except OSError:
+        except BaseException as second:
             left = f'. The original is in {backup.name}'
+            if not isinstance(second, OSError):
+                exc = second  # interrupted again: do not go on with the next sheet
+        if not left and not path.exists():
+            left = f'. The sheet is not at its name: look in {backup.name}'
         try:
             os.unlink(name)
+        except FileNotFoundError:
+            pass  # already in place
         except OSError:
             left += f'. {Path(name).name} was left behind'
         if left and isinstance(exc, OSError):
             raise OSError(f'{exc}{left}') from exc
         if left:
             print(f'{path}: stopped{left}', file=sys.stderr)
-        raise
+        raise exc
     return backup
 
 
@@ -993,23 +999,26 @@ def cmd_fix_encoding(args) -> int:
         # A file name the console cannot show must not stop a folder half done.
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(errors='backslashreplace')
-    sheets = {}  # path -> whether it was named, not found in a folder
+    # Whether each was named, not found in a folder. Keys are text: equal Path
+    # objects can be two files on Windows, such as the two ohm signs.
+    sheets = {}
     failed = needed = 0
     for name in args.inputs:
         path = Path(name)
         if path.is_dir():
             errors = []
             for found in _sheets_under(path, errors):
-                sheets.setdefault(found, False)
+                sheets.setdefault(str(found), False)
             for exc in errors:
                 print(f'{exc.filename}: folder not read, {exc}', file=sys.stderr)
             failed += len(errors)
         elif path.suffix.lower() == '.asc' and path.is_file():
-            sheets[path] = True
+            sheets[str(path)] = True
         else:
             print(f'{path}: not an .asc file or a folder', file=sys.stderr)
             failed += 1
-    for path, named in sheets.items():
+    for name, named in sheets.items():
+        path = Path(name)
         try:
             raw = path.read_bytes()
             try:
