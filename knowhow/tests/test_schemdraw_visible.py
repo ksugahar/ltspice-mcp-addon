@@ -193,7 +193,10 @@ def _by_hand(*labels, hidden=False, parts=()) -> list:
     from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
     with schemdraw.Drawing(show=False) as d:
         for i, (kind, label) in enumerate(parts):
-            d.add(getattr(elm, kind)().at((3 * i, 3)).down().label(label))
+            part = getattr(elm, kind)().at((3 * i, 3)).down()
+            for text in [label] if isinstance(label, str) else label:
+                part.label(text)
+            d.add(part)
             d.add(elm.Ground())
         for text in labels:
             d.add((elm.Annotate().at((2, 4)).delta(1, 1) if hidden else elm.Label().at((2, 4))).label(text))
@@ -258,7 +261,8 @@ def test_a_block_written_beside_hidden_cards_keeps_its_delimiters(hidden) -> Non
     (["R3 1k"], "R3 1 0 1k"), (["R3", "1k", "tc=0.1"], "R3 1 0 1k tc=0.1"),
     ([["+", "R3", "-"], "1k"], "R3 1 0 1k"),
     (["R3 1k", "tc=0.1"], "R3 1 0 1k tc=0.1"), (["1k", "R-3"], "R-3 1 0 1k"), (["R.load", "1k"], "R.load 1 0 1k"),
-    (["load resistor", "1k"], "Rload_resistor 1 0 1k"), (["1k", "tc=0.1"], "R1 1 0 1k tc=0.1"), (["3", "1k"], "R3 1 0 1k"), (["R3", "1k", "CARD:R4 a 0 2k"], "R3 1 0 1k"),
+    (["load resistor", "1k"], "Rload_resistor 1 0 1k"), (["1k", "tc=0.1"], "R1 1 0 1k tc=0.1"), (["3", "1k"], "R3 1 0 1k"),
+    (["100", "R2"], "R2 1 0 100"), (["100", "tc=0.1"], "R1 1 0 100 tc=0.1"), (["R2", "100"], "R2 1 0 100"), (["R3", "1k", "CARD:R4 a 0 2k"], "R3 1 0 1k"),
 ])
 def test_a_part_keeps_its_value_however_it_is_labelled(labels, card) -> None:
     schemdraw = pytest.importorskip("schemdraw")
@@ -308,3 +312,23 @@ def test_a_list_on_a_wire_keeps_block_delimiters(prefix) -> None:
     with schemdraw.Drawing(show=False) as d:
         d.add(elm.Line().right().label([".if 1", "CARD:R1 a 0 1k", prefix + ".else", "CARD:R2 a 0 2k", ".endif"]))
     assert schemdraw_to_cir(d).splitlines()[1:] == [".if 1", "R1 a 0 1k", ".else", "R2 a 0 2k", ".endif", ".end"]
+
+
+@pytest.mark.parametrize("labels, card", [
+    (["DC 5", "AC 1"], "V1 0 1 DC 5 AC 1"), (["5", "AC 1"], "V1 0 1 5 AC 1"), (["AC 1", "V7"], "V7 0 1 AC 1"),
+    (["V7", "5", "AC 1"], "V7 0 1 5 AC 1"), (["7", "5"], "V7 0 1 5"), (["5", "V7"], "V7 0 1 5")])
+def test_a_source_keeps_its_value_however_it_is_labelled(labels, card) -> None:
+    assert card in _by_hand(parts=[("SourceV", labels)])
+
+
+def test_a_card_on_a_wire_is_not_a_piece_of_another() -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    cards = ["L1 a 0 1m ; K1 L1 L2 .95", "L2 b 0 1m", "K1 L1 L2 .9", "AC a 0 0 0 0 b 0 0 BUF"]
+    with schemdraw.Drawing(show=False) as d:
+        for card in cards[:2]:
+            d.add(elm.Annotate().at((0, 0)).delta(1, 1).label("SPICELINE:" + card))
+        for card in cards[2:]:
+            d.add(elm.Line().at((9, 0)).right().label(card))
+    assert schemdraw_to_cir(d).splitlines()[1:] == cards + [".end"]
