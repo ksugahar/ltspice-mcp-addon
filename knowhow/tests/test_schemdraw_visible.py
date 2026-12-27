@@ -256,7 +256,9 @@ def test_a_block_written_beside_hidden_cards_keeps_its_delimiters(hidden) -> Non
 @pytest.mark.parametrize("labels, card", [
     (["R3", "1k"], "R3 1 0 1k"), (["1k", "R3"], "R3 1 0 1k"), (["R3\n1k"], "R3 1 0 1k"),
     (["R3 1k"], "R3 1 0 1k"), (["R3", "1k", "tc=0.1"], "R3 1 0 1k tc=0.1"),
-    ([["+", "R3", "-"], "1k"], "R3 1 0 1k"), (["R3", "1k", "CARD:R4 a 0 2k"], "R3 1 0 1k"),
+    ([["+", "R3", "-"], "1k"], "R3 1 0 1k"),
+    (["R3 1k", "tc=0.1"], "R3 1 0 1k tc=0.1"), (["1k", "R-3"], "R-3 1 0 1k"), (["R.load", "1k"], "R.load 1 0 1k"),
+    (["load resistor", "1k"], "Rload_resistor 1 0 1k"), (["1k", "tc=0.1"], "R1 1 0 1k tc=0.1"), (["3", "1k"], "R3 1 0 1k"), (["R3", "1k", "CARD:R4 a 0 2k"], "R3 1 0 1k"),
 ])
 def test_a_part_keeps_its_value_however_it_is_labelled(labels, card) -> None:
     schemdraw = pytest.importorskip("schemdraw")
@@ -278,13 +280,31 @@ def test_cards_on_parts_and_in_lists_are_read() -> None:
     import schemdraw.elements as elm
     from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
     with schemdraw.Drawing(show=False) as d:
-        d.add(elm.Resistor().at((0, 3)).down().label("R1\n1k").label("K1 L1 L2 .9", loc="bottom"))
+        d.add(elm.Resistor().at((0, 3)).down().label("R1\n1k").label("K1 L1 L2 .9 ; pair", loc="bottom"))
         d.add(elm.Ground())
         d.add(elm.Line().at((9, 0)).right().label(["SPICELINE:L1 a 0 1m", "SPICELINE:L2 b 0 1m"]))
     assert schemdraw_to_cir(d).splitlines()[1:] == [
-        "R1 1 0 1k", "K1 L1 L2 .9", "L1 a 0 1m", "L2 b 0 1m", ".end"]
+        "R1 1 0 1k", "K1 L1 L2 .9 ; pair", "L1 a 0 1m", "L2 b 0 1m", ".end"]
 
 
 def test_a_block_keeps_a_prefixed_delimiter() -> None:
     cards = [".if 1", "SPICELINE:R1 a 0 1k", "DIRECTIVE:.else", "SPICELINE:R2 a 0 2k", ".endif"]
     assert _by_hand(*cards) == [".if 1", "R1 a 0 1k", ".else", "R2 a 0 2k", ".endif", ".end"]
+
+
+@pytest.mark.parametrize("value", ["AC 1 PULSE(0 5 1u 1n 1n 5u 10u 4)", "PULSE(0 5 1u 1n 1n 5u 10u 4) AC 1",
+                                   "AC 1 0 PWL(0 0 1 1 2 2 3 3 4 4)", "A 1 2 3 4 5 6 7 8 9 10"])
+def test_a_long_value_is_not_a_second_part(value) -> None:
+    netlist = f"* t\nV1 a 0 {value}\nR1 a 0 1k\n.end\n"
+    script = netlist_to_schemdraw(netlist, "t").replace("d.save(", "str(")
+    assert schemdraw_to_netlist(script, "t").splitlines()[1:] == netlist.splitlines()[1:]
+
+
+@pytest.mark.parametrize("prefix", ["", "DIRECTIVE:", "CARD:", "SPICELINE:"])
+def test_a_list_on_a_wire_keeps_block_delimiters(prefix) -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        d.add(elm.Line().right().label([".if 1", "CARD:R1 a 0 1k", prefix + ".else", "CARD:R2 a 0 2k", ".endif"]))
+    assert schemdraw_to_cir(d).splitlines()[1:] == [".if 1", "R1 a 0 1k", ".else", "R2 a 0 2k", ".endif", ".end"]

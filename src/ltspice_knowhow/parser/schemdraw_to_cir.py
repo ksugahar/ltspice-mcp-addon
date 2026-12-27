@@ -127,13 +127,16 @@ def _unpacked(block: str) -> str:
     return '\n'.join(lines)
 
 
+# A number, an expression or a function is a value; a bare count is not.
+_VALUE = re.compile(r'[-+.]?\d(?!\d*$)|\{|.*\(')
+
 # Cards of one word, which may as well be the name of a net.
 _BARE = ('.op', '.ends', '.else', '.endif')
 
 # A card in a label of a part or a wire, where a value may stand as well.
 _CARD = re.compile(
-    r'(CARD|SPICELINE|DIRECTIVE):|\.[A-Za-z]+\s'
-    r'|[Kk]\S*(\s+[Ll][^\s=]*){2,}\s+[^\s=]+$|[Aa]\S*(\s+[^\s=]+){9}')
+    r'(CARD|SPICELINE|DIRECTIVE):|\.[A-Za-z]+\s|\.(op|ends|else|endif)$'
+    r'|K\S*(\s+L[^\s=]*){2,}\s+[^\s=;]+\s*(;.*)?$|(?!AC\s)A\S*(\s+[^\s=()]+){9}', re.IGNORECASE)
 
 
 def _label_texts(element) -> List[str]:
@@ -165,33 +168,23 @@ def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
     if len(texts) > 1:
         # Signs drawn at the ends of a source; then the name, wherever it stands.
         texts = [text for text in texts if text not in ('+', '-', '\u2212', '\u2013', '\u2022')]
-        named = [text for text in texts if prefix and re.match(prefix + r'\w*$', text, re.IGNORECASE)]
-        if named and not texts[0].upper().startswith(prefix):
+        named = [text for text in texts
+                 if prefix and re.match(prefix + r'[^\s=(){},]*$', text, re.IGNORECASE)]
+        if named and _VALUE.match(texts[0]):
             texts.remove(named[0])
             texts.insert(0, named[0])
-    label_text = '\n'.join(texts)
-    if not label_text:
+    if not texts:
         return None, None
-
-    # "\n" で分割: "R1\n1k" → name="R1", value="1k"
-    parts = label_text.split('\n')
-    if len(parts) >= 2:
-        return parts[0].strip(), ' '.join(p.strip() for p in parts[1:])
-    elif len(parts) == 1:
-        text = parts[0].strip()
-        tokens = text.split()
-        if len(tokens) >= 2:
-            etype = element.__class__.__name__
-            expected_prefix = SCHEMDRAW_TO_SPICE.get(etype, '')
-            first = tokens[0]
-            if expected_prefix and first.upper().startswith(expected_prefix):
-                return first, ' '.join(tokens[1:])
-        # プレフィクス+数字の場合は名前のみ
-        if re.match(r'^[A-Za-z]+\d+$', text):
-            return text, None
-        return None, text
-
-    return None, None
+    first, rest = texts[0].split(), texts[1:]
+    if len(first) > 1 and prefix and first[0].upper().startswith(prefix):
+        return first[0], ' '.join(first[1:] + rest)
+    if rest:
+        if _VALUE.match(texts[0]):
+            return None, ' '.join(texts)
+        return '_'.join(first), ' '.join(rest)
+    if re.match(r'^[A-Za-z]+\d+$', texts[0]):
+        return texts[0], None
+    return None, texts[0]
 
 
 # =============================================================================
@@ -521,8 +514,10 @@ class SchemdrawToCir:
         """
         node_names_found = []
         cards = []  # (card, whether it may as well be a net or a value)
+        values = []  # (index in cards, text): labels of parts that look like cards
         for elem in drawing.elements:
             hidden = type(elem).__name__ == 'Annotate'
+            drawn = type(elem).__name__ not in ('Annotate', 'Label')
             for text in _label_lines(elem):
                 text = text.strip()
                 words = text.split()
@@ -530,22 +525,32 @@ class SchemdrawToCir:
                     continue
                 word = not hidden and len(words) == 1
                 kind = text[0].upper()
+                bare = re.sub('^(CARD|SPICELINE|DIRECTIVE):', '', text)
+                if word and bare.casefold() in _BARE:
+                    cards.append((bare, True))
+                    continue
+                if drawn and kind != '.' and not text.startswith(('CARD:', 'SPICELINE:', 'DIRECTIVE:')):
+                    values.append((len(cards), ' '.join(words)))
                 if text.startswith(('CARD:', 'SPICELINE:')) and not word:
                     self.complete |= hidden
                     prefix, card = text.split(':', 1)
                     cards.append((_shown(card) if prefix == 'CARD' else card, False))
-                elif text.startswith('DIRECTIVE:') and (
-                        not word or text[len('DIRECTIVE:'):].casefold() in _BARE):
-                    cards.append((_shown(text[len('DIRECTIVE:'):]), word))
+                elif text.startswith('DIRECTIVE:') and not word:
+                    cards.append((_shown(text[len('DIRECTIVE:'):]), False))
                 elif text.startswith('REMARK:') and not word:
                     self.remarks.append(_shown(text[len('REMARK:'):]))
                 elif text.startswith('NODE:') and hidden:
                     node_names_found.append(_shown(text[len('NODE:'):]))
                 elif word:
-                    if text.casefold() in _BARE:
-                        cards.append((text, True))
+                    continue
                 elif kind == '.' or kind == 'K' and len(words) >= 4 or kind == 'A' and len(words) >= 10:
                     cards.append((_unpacked(text) if text.lower().startswith('.subckt') else text, False))
+        if self.complete:
+            # What a generated script writes on a part is a piece of its card.
+            whole = [' '.join(card.split()) for i, (card, _) in enumerate(cards)
+                     if i not in {index for index, _ in values}]
+            shown = {index for index, text in values if any(text in card and text != card for card in whole)}
+            cards = [card for i, card in enumerate(cards) if i not in shown]
         # Beside a whole circuit a single visible word is a net name, unless it
         # belongs to a block that is open there.
         blocks = {'.subckt': 1, '.if': 1, '.ends': -1, '.endif': -1}
