@@ -274,8 +274,8 @@ def _ltspice_emit_netlist(asc_path: str, ltspice_exe: str,
         # one place (a stray latin-1 read once corrupted `250µ` into
         # `250Âµ`, which LTspice then parsed as 250 *seconds*, dilating
         # the .raw time axis 10⁶×).
-        from .._shared import decode_asc_bytes
-        return decode_asc_bytes(net.read_bytes())
+        from .._shared import decode_asc_bytes, plain_warnings
+        return plain_warnings(decode_asc_bytes(net.read_bytes()))
 
 
 # =============================================================================

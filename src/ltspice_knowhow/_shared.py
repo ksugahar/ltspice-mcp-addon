@@ -7,6 +7,8 @@ See README.md for the copyright rationale.
 """
 from __future__ import annotations
 
+import re
+
 import os
 from pathlib import Path
 
@@ -25,6 +27,12 @@ def encode_asc_text(text: str) -> bytes:
     except UnicodeEncodeError:
         return text.encode("utf-16-le")
     return raw if decode_asc_bytes(raw) == text else text.encode("utf-16-le")
+
+
+def plain_warnings(line: str) -> str:
+    """A warning comment as we write it: LTspice's netlist puts its own star
+    before a sheet comment, which makes it ``* * WARNING:``."""
+    return re.sub(r"(?m)^[ \t]*\*[ \t]*\*[ \t]*WARNING:", "* WARNING:", line)
 
 
 def decode_sheet(raw: bytes) -> str:

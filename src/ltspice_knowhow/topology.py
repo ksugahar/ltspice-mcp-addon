@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from time import monotonic
 from typing import Dict, List, Tuple
 
+from ._shared import plain_warnings
 from .parser.asc_parser import _decode_directive
 from .parser.netlist_to_asc import AscGenerator, NetlistParser, ComponentType, Component, directive_keyword
 
@@ -52,6 +53,7 @@ def _spice_words(line):
 
 
 def _graph(netlist: str):
+    netlist = plain_warnings(netlist)
     parser = NetlistParser().parse_string(netlist)
     models = AscGenerator._local_model_types(parser)
     devices = []

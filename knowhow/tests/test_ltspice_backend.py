@@ -214,3 +214,21 @@ def test_a_sheet_ltspice_reads_differently_is_warned_about(encoding, warns, tmp_
     for text in (back.read_text(encoding="utf-8"), read(str(sheet), prefer_ltspice=False)):
         assert "R1 a 0 10\u00b5" in text
         assert ("* WARNING: This sheet file is UTF-8" in text) == warns
+
+
+LTSPICE_NOTE = "* t\nV1 a 0 1\nR1 a 0 1\n* * WARNING: U1 is missing from this netlist\n.end\n"
+
+
+def test_a_warning_counts_as_ltspice_writes_it():
+    from ltspice_knowhow.conversion import netlist_to_asc, netlist_to_schemdraw
+    from ltspice_knowhow.topology import topology_equivalent
+    assert not topology_equivalent(LTSPICE_NOTE, LTSPICE_NOTE)[0]
+    assert "Not drawn:" in netlist_to_schemdraw(LTSPICE_NOTE)
+    assert ";* WARNING: U1" in netlist_to_asc(LTSPICE_NOTE)
+
+
+@ltspice
+def test_a_warning_survives_ltspice():
+    from ltspice_knowhow.conversion import asc_to_netlist, netlist_to_asc
+    net = asc_to_netlist(netlist_to_asc(LTSPICE_NOTE), use_ltspice=True)
+    assert "\n* WARNING: U1 is missing" in net

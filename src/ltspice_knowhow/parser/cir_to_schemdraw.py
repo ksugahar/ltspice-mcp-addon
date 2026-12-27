@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import List
 
+from .._shared import plain_warnings
 from .asc_parser import _decode_directive
 from .netlist_to_asc import NetlistParser, _encode_directive, directive_keyword
 
@@ -82,7 +83,7 @@ class CirToSchemdraw:
     def _generate(self, name: str) -> str:
         self.lines = []
         self._emit_header(name)
-        self._warnings = [line.strip() for line in self._text.splitlines()
+        self._warnings = [line.strip() for line in plain_warnings(self._text).splitlines()
                           if line.lstrip().startswith('* WARNING:')]
         self.lines.extend(f'# {line}' for line in self._warnings)
         self.lines.extend(self._laid_out())

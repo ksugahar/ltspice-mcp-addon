@@ -278,7 +278,7 @@ class NetlistParser:
             if key.startswith('.end') and key != '.ends' and len(key) > 4:
                 scopes.setdefault('.' + key[4:], key)
         for i, line in enumerate(lines):
-            line = line.strip()
+            line = plain_warnings(line.strip())
             if line.startswith('* WARNING:') and not closing:
                 self.warning_comments.append((i, line))
                 continue
@@ -655,6 +655,7 @@ class PlacedComponent:
 
 # アンカーポイントオフセット（シンボル座標→端子座標）
 # asc_parser.py の正規テーブルを使用（.asy実測値ベース）
+from .._shared import plain_warnings
 from . import sheet_layout
 from .asc_parser import TERMINAL_OFFSETS as _ASC_OFFSETS
 from .asc_parser import TERMINAL_OFFSETS_3 as _ASC_OFFSETS_3

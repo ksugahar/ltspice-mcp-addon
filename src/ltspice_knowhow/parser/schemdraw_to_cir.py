@@ -485,6 +485,7 @@ class SchemdrawToCir:
         - '.tran ...', '.ac ...' 等 → ディレクティブ
         - 'NODE:name' → ノード名マッピング（numeric→named に復元）
         """
+        bare_op = []
         node_names_found = []  # (order_index, name) のリスト
 
         for elem in drawing.elements:
@@ -496,8 +497,11 @@ class SchemdrawToCir:
                 if not text:
                     continue
                 text = text.strip()
-                if not hidden and not re.match(r'\.(op$|[A-Za-z]+\s)|[Kk]\S*\s', text):
-                    continue
+                if not hidden:
+                    if text.casefold() == '.op':
+                        bare_op.append(text)
+                    if len(text.split()) < 2 or re.match(r'\.\d', text):
+                        continue
                 # NetlistParser classifies K (mutual inductance) and A
                 # (digital primitive) lines as directives alongside the
                 # `.tran` / `.ac` / `.model` / etc. families. cir_to_schemdraw
@@ -522,6 +526,10 @@ class SchemdrawToCir:
                     self.directives.append(text)
                 elif text.startswith('NODE:'):
                     node_names_found.append(_shown(text[5:]))
+
+        if not self.raw_spice_lines:
+            # Written by hand: here the word is the analysis, not a net.
+            self.directives.extend(bare_op)
 
         # ノード名の復元: numeric ノード → named ノード
         # spice_lines 中のノード番号を、発見順に名前付きノードに置換
@@ -615,7 +623,7 @@ class SchemdrawToCir:
             # A single-line card may hold a path such as C:\\new.
             # Inside a block it stays in a quoted file name.
             d_restored = re.sub(
-                r'(\.(?:inc|include|lib)\s+"[^"]*")|\\n', lambda m: m[1] or '\n', d,
+                r'(\.(?:inc|include|lib)\s+(?:"[^"]*"|[A-Za-z]:\\\S*?\.\w+(?=\\n)))|\\n', lambda m: m[1] or '\n', d,
                 flags=re.IGNORECASE) if d.lower().startswith('.subckt') else d
             lines.append(d_restored)
         lines.extend(self.exact_directives)
