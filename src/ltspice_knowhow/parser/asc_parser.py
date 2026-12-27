@@ -944,8 +944,10 @@ class AscParser:
         short = original_prefix.upper() == 'J' and len(terms or ()) == 2
         if short:
             prefix = 'J'
-        inline_block = block and bool(original_prefix)
-        block = block and not original_prefix
+        # A prefix, also one set on the sheet, makes a block a plain card.
+        named_kind = bool(attributes.get('Prefix'))
+        inline_block = block and named_kind
+        block = block and not named_kind
         value, value2, spice_model, spice_line, spice_line2 = (
             attributes.get(key, '') for key in ('Value', 'Value2', 'SpiceModel', 'SpiceLine', 'SpiceLine2')
         )
@@ -965,7 +967,8 @@ class AscParser:
                 tail = [value2 or value or sym.symbol_type]
                 tail.extend(line for line in default_lines if '=' in line)
         elif block:
-            params = ' '.join(item for item in (value, spice_line, spice_line2) if '=' in item)
+            params = ' '.join(item for item in (value, spice_line, spice_line2)
+                              if '=' in item or item and item is value)
             tail = [sym.symbol_type, 'params:', params] if params else [sym.symbol_type]
         else:
             if inline_block and spice_model == value:
@@ -1222,6 +1225,80 @@ class NetlistExtractor:
         self.hierarchy[key] = (child, True)
         self.definitions.extend([f'.subckt {name} {" ".join(names)}', *body, f'.ends {name}'])
 
+    def _wires_cut_at_parts(self) -> List[AscWire]:
+        """Wires as LTspice joins them: open between the pins of one part.
+
+        A straight run of wire is divided where a label, another part's pin or
+        the end of a wire in another direction meets it. LTspice removes the
+        stretch between the outermost pins that one part has on such a piece.
+        """
+        from math import gcd
+
+        lines: Dict[Tuple[int,int,int], List[Tuple[int,int]]] = {}
+        result = []
+        for w in self.asc.wires:
+            dx, dy = w.x2 - w.x1, w.y2 - w.y1
+            step = gcd(dx, dy)
+            if not step:  # LTspice ignores a wire of no length
+                continue
+            if (dx, dy) < (0, 0):
+                step = -step
+            dx, dy = dx // step, dy // step
+            low, high = sorted((w.x1 * dx + w.y1 * dy, w.x2 * dx + w.y2 * dy))
+            lines.setdefault((dx, dy, w.x1 * dy - w.y1 * dx), []).append((low, high))
+
+        parts = [set(self.resolved[id(sym)][3] or ()) for sym in self.asc.symbols]
+        labels = {(flag.x, flag.y) for flag in self.asc.flags}
+        for (dx, dy, offset), spans in lines.items():
+            norm = dx * dx + dy * dy
+
+            def places(points):
+                return {x * dx + y * dy for x, y in points if x * dy - y * dx == offset}
+
+            def wire(low, high):
+                return AscWire(*((k * d + e) // norm for k in (low, high)
+                                 for d, e in ((dx, offset * dy), (dy, -offset * dx))))
+
+            runs: List[List[int]] = []
+            for low, high in sorted(spans):
+                if runs and low <= runs[-1][1]:
+                    runs[-1][1] = max(runs[-1][1], high)
+                else:
+                    runs.append([low, high])
+            on_line = [places(pins) for pins in parts]
+            others = [w for w in self.asc.wires
+                      if (w.x2 - w.x1) * dy != (w.y2 - w.y1) * dx]
+            # Where two wires of this line meet on another wire, all join.
+            joints = set()
+            for k in {k for span in spans for k in span}:
+                end = wire(k, k)
+                if any(self._point_on_wire(end.x1, end.y1, w) for w in others):
+                    joints.add(k)
+            fixed = joints | places(labels) | places(
+                point for w in others for point in ((w.x1, w.y1), (w.x2, w.y2)))
+            for low, high in runs:
+                gaps = []
+                for index, pins in enumerate(on_line):
+                    if len(pins) < 2:
+                        continue
+                    stops = fixed.union(*(on_line[:index] + on_line[index + 1:]))
+                    stops = sorted({low, high} | {k for k in stops if low < k < high})
+                    for start, end in zip(stops, stops[1:]):
+                        inside = [k for k in pins if start <= k <= end]
+                        if len(inside) > 1:
+                            gaps.append((min(inside), max(inside)))
+                pieces = []
+                for start, end in sorted(gaps):
+                    if low < start:
+                        pieces.append((low, start))
+                    low = max(low, end)
+                if low < high:
+                    pieces.append((low, high))
+                for low, high in pieces:
+                    stops = sorted({low, high} | {k for k in joints if low < k < high})
+                    result.extend(wire(*pair) for pair in zip(stops, stops[1:]))
+        return result
+
     def _build_net_groups(self) -> List[Set[Tuple[int,int]]]:
         """Join exact contacts represented by schematic records."""
         from collections import Counter
@@ -1232,7 +1309,8 @@ class NetlistExtractor:
         )
         self._attached = {pin for pin, count in pin_counts.items() if count > 1}
         self._attached.update((flag.x, flag.y) for flag in self.asc.flags)
-        wires = [((w.x1, w.y1), (w.x2, w.y2)) for w in self.asc.wires]
+        cut_wires = self._wires_cut_at_parts()
+        wires = [((w.x1, w.y1), (w.x2, w.y2)) for w in cut_wires]
         for start, end in wires:
             self._attached.update((start, end))
         all_coords = dict.fromkeys([*pin_counts, *sorted(self._attached)])
@@ -1253,7 +1331,7 @@ class NetlistExtractor:
                 parent[ra] = rb
 
         self._wired = set()
-        for wire, (start, end) in zip(self.asc.wires, wires):
+        for wire, (start, end) in zip(cut_wires, wires):
             self._wired.update((start, end))
             union(start, end)
             for coord in all_coords:
@@ -1375,6 +1453,8 @@ class NetlistExtractor:
         if library:
             self.libraries.setdefault(library.casefold(), library)
         tail = attributes['_CardTail']
+        if prefix == 'X' and not tail:
+            self.notes.append(f'{name}: the call names no subcircuit')
         if block:
             self._add_block(sym, pins)
 

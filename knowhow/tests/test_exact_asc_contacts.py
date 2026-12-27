@@ -296,3 +296,56 @@ SYMBOL fet 0 0 R0
 SYMATTR InstName M1
 """, asy_search_dirs=[tmp_path])
     assert "M1 drain gate source bulk NMOS" in deck
+
+
+RESISTOR = "SYMBOL res 0 0 R0\nSYMATTR InstName R1\nSYMATTR Value 1\n"
+PROBE = ("SYMBOL res 304 0 R0\nSYMATTR InstName R9\nSYMATTR Value 9\n"
+         "FLAG 320 16 t\nFLAG 320 96 b\nFLAG 16 -32 t\nFLAG 16 160 b\n")
+
+
+@pytest.mark.parametrize("wires, joined", [
+    ("WIRE 16 -32 16 160\n", False),
+    ("WIRE 16 -32 16 48\nWIRE 16 48 16 160\n", False),
+    ("WIRE 16 -32 16 160\nWIRE 16 -32 16 160\n", False),
+    ("WIRE 16 -32 16 160\nFLAG 16 48 m\n", True),
+    ("WIRE 16 -32 16 160\nWIRE 16 48 160 48\nFLAG 160 48 m\n", True),
+    ("WIRE 16 -32 16 48\nWIRE 16 48 16 160\nWIRE 0 48 160 48\nFLAG 160 48 m\n", True),
+    ("WIRE 16 -32 16 160\nWIRE 0 48 160 48\nFLAG 160 48 m\n", False),
+])
+def test_a_wire_through_both_pins_of_a_part_is_open_between_them(wires, joined):
+    """Recorded from LTspice 26: only a contact between the pins keeps the short."""
+    cards = _read(RESISTOR + PROBE + wires).splitlines()
+    nodes = next(card for card in cards if card.startswith("R1 ")).split()[1:3]
+    assert (nodes[0] == nodes[1]) is joined
+
+
+def test_a_four_pin_mos_keeps_drain_source_and_bulk_apart_on_one_wire():
+    cards = _read("SYMBOL nmos4 0 0 R0\nSYMATTR InstName M1\nSYMATTR Value m\n"
+                  "WIRE 48 -32 48 160\nFLAG 48 -32 t\nFLAG 48 160 b\n").splitlines()
+    drain, gate, source, bulk = next(c for c in cards if c.startswith("M1 ")).split()[1:5]
+    assert (drain, source) == ("t", "b")
+    assert len({drain, gate, source, bulk}) == 4
+
+
+def test_wires_meeting_on_another_wire_stay_joined_to_it():
+    cards = _read(RESISTOR + "WIRE 16 -64 16 -32\nWIRE 16 -32 16 16\nWIRE -64 -32 64 -32\n"
+                  "FLAG -64 -32 side\nFLAG 16 96 0\n").splitlines()
+    assert "R1 side 0 1" in cards
+
+
+@pytest.mark.parametrize("attributes, card", [
+    ("SYMATTR Prefix X\nSYMATTR Value TIP\n", "X§Q1 in 0 TIP"),
+    ("SYMATTR Prefix R\nSYMATTR Value 5\n", "R§Q1 in 0 5"),
+    ("SYMATTR Prefix X\nSYMATTR Value TIP\nSYMATTR Value2 v2\nSYMATTR SpiceLine q=1\n", "X§Q1 in 0 TIP v2 q=1"),
+])
+def test_a_prefix_on_the_sheet_makes_a_block_a_plain_card(tmp_path, attributes, card):
+    """Recorded from LTspice 26: the child sheet beside the block is not used."""
+    pins = "PIN 16 16 TOP 0\nPINATTR SpiceOrder 1\nPIN 16 96 BOTTOM 0\nPINATTR SpiceOrder 2\n"
+    (tmp_path / "cell.asy").write_text("Version 4\nSymbolType BLOCK\n" + pins, encoding="utf-8")
+    (tmp_path / "cell.asc").write_text(
+        "Version 4\nSHEET 1 880 680\nFLAG 16 16 a\nIOPIN 16 16 In\nFLAG 16 96 b\nIOPIN 16 96 Out\n" + RESISTOR,
+        encoding="utf-8")
+    netlist = _read("FLAG 16 16 in\nFLAG 16 96 0\nSYMBOL cell 0 0 R0\nSYMATTR InstName Q1\n" + attributes,
+                    asy_search_dirs=[str(tmp_path)])
+    assert card in netlist.splitlines()
+    assert ".subckt" not in netlist
