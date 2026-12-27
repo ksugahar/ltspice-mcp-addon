@@ -16,7 +16,7 @@ import re
 import sys
 import math
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 from collections import defaultdict
 
 
@@ -213,6 +213,9 @@ class SchemdrawToCir:
         self.directives: List[str] = []
         self.exact_directives: List[str] = []
         self.remarks: List[str] = []
+        self.added_lines: List[str] = []
+        # A part's name in spice_lines -> the first word of each of its labels.
+        self.drawn_as: Dict[str, Set[str]] = {}
         # タイトル
         self.title: str = ''
 
@@ -227,6 +230,8 @@ class SchemdrawToCir:
         self.directives = []
         self.exact_directives = []
         self.remarks = []
+        self.added_lines = []
+        self.drawn_as = {}
         self.title = ''
 
     def _key(self, pt):
@@ -403,6 +408,8 @@ class SchemdrawToCir:
                 comp_name = prefix + label_name
         if not comp_name:
             comp_name = self._auto_name(prefix)
+        self.drawn_as[comp_name] = {text.split()[0].casefold()
+                                    for text in (label_name, label_value) if text and text.strip()}
 
         # 値を決定
         value = label_value if label_value else ''
@@ -513,13 +520,15 @@ class SchemdrawToCir:
                     continue
                 first = text[0]
                 if text.startswith('CARD:'):
-                    self.raw_spice_lines.append(_shown(text[len('CARD:'):]))
+                    (self.raw_spice_lines if hidden else self.added_lines).append(
+                        _shown(text[len('CARD:'):]))
                 elif text.startswith('DIRECTIVE:'):
                     self.exact_directives.append(_shown(text[len('DIRECTIVE:'):]))
                 elif text.startswith('REMARK:'):
                     self.remarks.append(_shown(text[len('REMARK:'):]))
                 elif text.startswith('SPICELINE:'):
-                    self.raw_spice_lines.append(text[len('SPICELINE:'):])
+                    (self.raw_spice_lines if hidden else self.added_lines).append(
+                        text[len('SPICELINE:'):])
                 elif (first == '.' or
                       first.upper() == 'K' and len(text.split()) >= 4 or
                       first.upper() == 'A' and len(text.split()) >= 10):
@@ -610,7 +619,18 @@ class SchemdrawToCir:
         lines = []
         lines.append(f"* {self.title}")
         lines.extend(self.remarks)
-        lines.extend(self.raw_spice_lines if self.raw_spice_lines else self.spice_lines)
+        if self.raw_spice_lines:
+            # The hidden cards are the whole circuit; a part drawn in addition
+            # has no card, and its nodes are not known by name.
+            known = {line.split()[0].casefold() for line in
+                     self.raw_spice_lines + self.added_lines + self.directives + self.exact_directives
+                     if line.strip()}
+            lines.extend(f'* WARNING: {name} is drawn but has no card: '
+                         'it is missing from this netlist'
+                         for name in (line.split()[0] for line in self.spice_lines if line.strip())
+                         if not known & ({name.casefold()} | self.drawn_as.get(name, set())))
+        lines.extend(self.raw_spice_lines or self.spice_lines)
+        lines.extend(self.added_lines)
         for d in self.directives:
             # NetlistParser packs multi-line directives (e.g. .subckt ... .ends
             # bodies) into a single SpiceDirective.text with embedded real
@@ -623,7 +643,7 @@ class SchemdrawToCir:
             # A single-line card may hold a path such as C:\\new.
             # Inside a block it stays in a quoted file name.
             d_restored = re.sub(
-                r'(\.(?:inc|include|lib)\s+(?:"[^"]*"|[A-Za-z]:\\\S*?\.\w+(?=\\n)))|\\n', lambda m: m[1] or '\n', d,
+                r'(\.(?:inc|include|lib)\s+(?:"[^"]*"|(?:(?!\\n\.)\S)*\.\w+(?=\\n)))|\\n', lambda m: m[1] or '\n', d,
                 flags=re.IGNORECASE) if d.lower().startswith('.subckt') else d
             lines.append(d_restored)
         lines.extend(self.exact_directives)

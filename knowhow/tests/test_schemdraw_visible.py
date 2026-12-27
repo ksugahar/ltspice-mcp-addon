@@ -140,7 +140,8 @@ def test_a_net_named_like_a_card_is_still_a_net(name, tmp_path, monkeypatch) -> 
         assert back.splitlines()[1:] == cards + [".end"]
 
 
-@pytest.mark.parametrize("path", [r'"C:\new\load.inc"', r'C:\new\load.inc'])
+@pytest.mark.parametrize("path", [r'"C:\new\load.inc"', r'C:\new\load.inc', r'models\new\load.inc',
+                                  r'C:\rev.2\new\load.inc', 'load.inc'])
 def test_a_path_in_an_older_script_stays_on_one_line(path) -> None:
     schemdraw = pytest.importorskip("schemdraw")
     import schemdraw.elements as elm
@@ -163,3 +164,22 @@ def test_a_card_written_by_hand_in_a_visible_label_is_read(card) -> None:
         d.add(elm.Ground())
         d.add(elm.Label().at((2, 4)).label(card))
     assert card.split(":")[-1] in schemdraw_to_cir(d).splitlines()
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("prefix", ["SPICELINE:", "CARD:"])
+def test_a_drawn_part_never_vanishes_silently(prefix, hidden) -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        d.add(elm.SourceV().at((0, 3)).down().label("V1\n1"))
+        d.add(elm.Ground())
+        d.add(elm.Resistor().at((4, 3)).down().label("R1\n1k"))
+        d.add(elm.Ground())
+        label = elm.Annotate().at((2, 4)).delta(1, 1) if hidden else elm.Label().at((2, 4))
+        d.add(label.label(prefix + "R2 1 2 2k"))
+    lines = schemdraw_to_cir(d).splitlines()
+    assert "R2 1 2 2k" in lines
+    for name in ("V1", "R1"):
+        assert any(line.startswith((name + " ", f"* WARNING: {name} ")) for line in lines), lines

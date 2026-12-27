@@ -48,7 +48,9 @@ when LTspice is installed and a pure-Python reader otherwise
 extra. A generated Schemdraw script, when run (also by `ltspice-convert`
 on it), saves its drawing as a PDF in the working folder. What wires cannot
 show (couplings, included files, subcircuit definitions, warnings) is listed
-below the circuit as "Not drawn". Over MCP the tool
+below the circuit as "Not drawn". A
+generated script also holds the netlist's own lines as hidden text, and reading
+it back returns those: change the netlist, not the drawn wires. Over MCP the tool
 writes no files: the converted text is in the reply.
 
 ## MATLAB and Simulink
