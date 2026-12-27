@@ -51,9 +51,6 @@ def _spice_words(line):
     return re.findall(r"""(?:[^\s"']|"[^"]*"|'[^']*')+""", line)
 
 
-_AUTO_NET = re.compile(r'(?:n|p|nc_|mp_)\d+$')
-
-
 def _graph(netlist: str):
     parser = NetlistParser().parse_string(netlist)
     models = AscGenerator._local_model_types(parser)
@@ -64,7 +61,7 @@ def _graph(netlist: str):
     unsupported.extend(line.strip() for line in netlist.splitlines()
                        if line.lstrip().startswith('* WARNING:')
                        and 'one net carries several labels' not in line)
-    # An included file can hold parts that meet this deck by net name.
+    # An included file can name any net and any device of this deck.
     # (.lib takes only models and subcircuits from a file.)
     include = any(directive_keyword(d.text) in {'.inc', '.include'} for d in parser.directives)
     definitions = []
@@ -112,6 +109,10 @@ def _graph(netlist: str):
                 if len(words) >= 6 and models.get(words[5].casefold()) in {'nmos', 'pmos'}:
                     unsupported.append(f'{comp.name}: ambiguous MOSFET model or bulk node')
                 pins = pins[:3]
+            elif (len(words) >= 6 and models.get(words[5].casefold(), '').startswith('vdmos')
+                  and words[4].casefold() not in models
+                  and words[3].casefold() == words[4].casefold()):
+                pins = pins[:3]  # LTspice writes the source as the bulk
             elif len(words) < 6 or '=' in words[5] or words[5].casefold() == 'off':
                 unsupported.append(comp.name)
         # A different model or override may change the wiring inside an X call.
@@ -166,7 +167,7 @@ def _graph(netlist: str):
     names = {}
     pin_count = 0
     for name, kind, pins, _, symmetric in devices:
-        index = vertex(('device', kind))
+        index = vertex(('device', kind, name.casefold() if include else ''))
         key = name.casefold()
         if key in names:
             unsupported.append(name)
@@ -175,19 +176,19 @@ def _graph(netlist: str):
             net = '0' if _is_ground(pin) else pin.casefold()
             if net not in nodes:
                 # A global net is also reached from inside subcircuits.
-                fixed = net.startswith('$g_') or include and not _AUTO_NET.match(net)
+                fixed = include or net.startswith('$g_')
                 nodes[net] = vertex(('net', net == '0', net if fixed else ''))
             edge(index, nodes[net], 'pin' if symmetric else f'pin:{position}')
             pin_count += 1
 
-    for index, (name, _, _, controller, _) in enumerate(devices):
+    for name, _, _, controller, _ in devices:
         if controller:
             target = names.get(controller.casefold())
             if target is None:
                 unsupported.append(name)
             else:
                 link = vertex(('control',))
-                edge(index, link, 'controlled')
+                edge(names[name.casefold()], link, 'controlled')
                 edge(target, link, 'controller')
 
     adjacency = [{n: tuple(sorted(roles)) for n, roles in edges.items()}
@@ -226,8 +227,8 @@ def _component_sizes(adjacency):
     return sorted(sizes)
 
 
-NET_NAMES = ("Net names matter here ($G_ net, or .include whose file is not read), "
-             "and the circuits do not match name by name")
+NET_NAMES = ("Net names matter here ($G_ net, or .include whose file is not read; "
+             "there also device names), and the circuits do not match name by name")
 
 
 def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
@@ -247,7 +248,7 @@ def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
         if Counter(c[:2] for c in ca) == Counter(c[:2] for c in cb):
             info["reason"] = NET_NAMES
         return False, info
-    if any(c[0] == 'net' and c[2] for c in ca):
+    if any(c[0] in ('net', 'device') and c[2] for c in ca):
         info["reason"] = NET_NAMES  # cleared when the circuits match
     if _component_sizes(a) != _component_sizes(b):
         return False, info

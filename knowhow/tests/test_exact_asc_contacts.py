@@ -408,3 +408,33 @@ def test_library_lines_leave_net_names_free():
 def test_any_unresolved_part_prevents_a_true_answer():
     deck = "* WARNING: Block loop: recursive child sheet\nV1 a 0 1"
     assert not _same(deck, deck)[0]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("V1 n1 0 1\nR1 p1 0 1k", "V1 p1 0 1\nR1 n1 0 1k"),
+    ("V1 N001 0 1\nR1 P001 0 1k", "V1 P001 0 1\nR1 N001 0 1k"),
+    ("V1 a 0 1\nV2 b 0 2\nR1 a 0 1k", "V2 a 0 1\nV1 b 0 2\nR1 a 0 1k"),
+])
+@pytest.mark.parametrize("card", [".include load.inc", ".inc load.inc"])
+def test_beside_an_include_every_net_and_device_name_counts(first, second, card):
+    equal, detail = _same(f"{first}\n{card}", f"{second}\n{card}")
+    assert not equal and "name by name" in detail["reason"]
+    assert _same(f"{first}\n{card}", f"{first}\n{card}")[0]
+    assert _same(first, second)[0]
+
+
+def test_both_spellings_of_a_vdmos_are_one_circuit():
+    model = "\n.model mm VDMOS\nV1 s 0 1\nR1 d 0 1"
+    assert _same("M1 d g s mm" + model, "M1 d g s s mm" + model)[0]
+    assert not _same("M1 d g s mm" + model, "M1 d g s 0 mm" + model)[0]
+
+
+@pytest.mark.parametrize("card", ["F{} {} b {} 2", "H{} {} b {} 2", "W{} {} b {} ws"])
+def test_a_current_controlled_part_is_tied_to_its_own_sensor(card):
+    sensors = ["V1 a 0 1", "V2 0 b 1", "R1 a 0 1k", "C1 c 0 1n"]
+    users = [card.format(1, "a", "V1"), card.format(2, "c", "V2")]
+    swapped = [card.format(1, "a", "V2"), card.format(2, "c", "V1")]
+    model = [".model ws CSW"]
+    deck = "\n".join(sensors + users + model)
+    assert _same(deck, "\n".join(users[::-1] + sensors[::-1] + model))[0]
+    assert not _same(deck, "\n".join(sensors + swapped + model))[0]
