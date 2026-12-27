@@ -111,6 +111,22 @@ def _shown(text: str) -> str:
     return re.sub(r'\\([\\nd])', lambda m: {'n': '\n', 'd': '$'}.get(m[1], m[1]), text)
 
 
+def _unpacked(block: str) -> str:
+    """The lines of a .subckt block that an older script packed with a written
+    ``\\n``, which may also stand in a path such as C:\\new."""
+    lines: List[str] = []
+    for piece in block.split(r'\n'):
+        words = piece.split()
+        if lines and re.match(r'\s*\.(inc|include|lib)\s', lines[-1], re.IGNORECASE) and words:
+            card = (words[0][0] in '.*;+' or words[0][0].isalpha() and '\\' not in words[0]
+                    and len(words) > 2 and words[1][0] != ';')
+            if lines[-1].count('"') % 2 or not card:
+                lines[-1] += r'\n' + piece
+                continue
+        lines.append(piece)
+    return '\n'.join(lines)
+
+
 def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
     """要素のラベルからコンポーネント名と値を抽出する。
 
@@ -205,17 +221,14 @@ class SchemdrawToCir:
         self._comp_counters: Dict[str, int] = defaultdict(int)
         # SPICE行リスト
         self.spice_lines: List[str] = []
-        # Original component lines embedded by cir_to_schemdraw.  When
-        # present, these are more faithful than geometry-derived netlists
-        # for multi-pin / behavioral components.
-        self.raw_spice_lines: List[str] = []
-        # SPICEディレクティブ
-        self.directives: List[str] = []
-        self.exact_directives: List[str] = []
+        # Cards written in labels, in drawing order.
+        self.cards: List[str] = []
+        # Hidden device cards (cir_to_schemdraw) are the whole circuit and
+        # replace the parts derived from the drawing.
+        self.complete = False
         self.remarks: List[str] = []
-        self.added_lines: List[str] = []
-        # A part's name in spice_lines -> the first word of each of its labels.
-        self.drawn_as: Dict[str, Set[str]] = {}
+        # A part's name in spice_lines -> its name in the drawing.
+        self.drawn_as: Dict[str, str] = {}
         # タイトル
         self.title: str = ''
 
@@ -226,11 +239,9 @@ class SchemdrawToCir:
         self._next_node = 1
         self._comp_counters = defaultdict(int)
         self.spice_lines = []
-        self.raw_spice_lines = []
-        self.directives = []
-        self.exact_directives = []
+        self.cards = []
+        self.complete = False
         self.remarks = []
-        self.added_lines = []
         self.drawn_as = {}
         self.title = ''
 
@@ -408,8 +419,7 @@ class SchemdrawToCir:
                 comp_name = prefix + label_name
         if not comp_name:
             comp_name = self._auto_name(prefix)
-        self.drawn_as[comp_name] = {text.split()[0].casefold()
-                                    for text in (label_name, label_value) if text and text.strip()}
+        self.drawn_as[comp_name] = (label_name or label_value or comp_name).split()[0].casefold()
 
         # 値を決定
         value = label_value if label_value else ''
@@ -486,59 +496,41 @@ class SchemdrawToCir:
                     f"{comp_name} {node_start} {node_end} {val_str}")
 
     def _collect_directives_and_node_names(self, drawing):
-        """全要素のラベルからSPICEディレクティブとノード名マッピングを収集。
+        """Collect the cards and node names written in labels.
 
-        cir_to_schemdraw が埋め込んだ Annotate ラベルを検出:
-        - '.tran ...', '.ac ...' 等 → ディレクティブ
-        - 'NODE:name' → ノード名マッピング（numeric→named に復元）
+        cir_to_schemdraw keeps them in hidden Annotate labels: CARD:, DIRECTIVE:,
+        REMARK: and NODE: (older scripts: SPICELINE:, NODE: and bare directives).
+        By hand they may stand in any label, one per line.
         """
-        bare_op = []
-        node_names_found = []  # (order_index, name) のリスト
-
+        node_names_found = []
+        cards = []  # (card, whether it may as well be a net or a value)
         for elem in drawing.elements:
-            label_name, label_value = _parse_label(elem)
-            # Generated scripts keep their cards in Annotate labels. Any other
-            # label may be a net or a value, whatever it looks like.
             hidden = type(elem).__name__ == 'Annotate'
-            for text in (label_name, label_value):
-                if not text:
-                    continue
+            for text in '\n'.join(filter(None, _parse_label(elem))).split('\n'):
                 text = text.strip()
-                if not hidden:
-                    if text.casefold() == '.op':
-                        bare_op.append(text)
-                    if len(text.split()) < 2 or re.match(r'\.\d', text):
-                        continue
-                # NetlistParser classifies K (mutual inductance) and A
-                # (digital primitive) lines as directives alongside the
-                # `.tran` / `.ac` / `.model` / etc. families. cir_to_schemdraw
-                # emits all four as Annotate labels, so we must accept all
-                # four prefixes here too -- previously only `.`-prefix was
-                # picked up and the K/A statements silently dropped on
-                # round-trip.
-                if not text:
+                words = text.split()
+                if not words or not hidden and re.match(r'\.\d', text):
                     continue
-                first = text[0]
-                if text.startswith('CARD:'):
-                    (self.raw_spice_lines if hidden else self.added_lines).append(
-                        _shown(text[len('CARD:'):]))
-                elif text.startswith('DIRECTIVE:'):
-                    self.exact_directives.append(_shown(text[len('DIRECTIVE:'):]))
-                elif text.startswith('REMARK:'):
+                word = not hidden and len(words) == 1
+                kind = text[0].upper()
+                if text.startswith(('CARD:', 'SPICELINE:')) and not word:
+                    self.complete |= hidden
+                    prefix, card = text.split(':', 1)
+                    cards.append((_shown(card) if prefix == 'CARD' else card, False))
+                elif text.startswith('DIRECTIVE:') and not word:
+                    cards.append((_shown(text[len('DIRECTIVE:'):]), False))
+                elif text.startswith('REMARK:') and not word:
                     self.remarks.append(_shown(text[len('REMARK:'):]))
-                elif text.startswith('SPICELINE:'):
-                    (self.raw_spice_lines if hidden else self.added_lines).append(
-                        text[len('SPICELINE:'):])
-                elif (first == '.' or
-                      first.upper() == 'K' and len(text.split()) >= 4 or
-                      first.upper() == 'A' and len(text.split()) >= 10):
-                    self.directives.append(text)
-                elif text.startswith('NODE:'):
-                    node_names_found.append(_shown(text[5:]))
-
-        if not self.raw_spice_lines:
-            # Written by hand: here the word is the analysis, not a net.
-            self.directives.extend(bare_op)
+                elif text.startswith('NODE:') and hidden:
+                    node_names_found.append(_shown(text[len('NODE:'):]))
+                elif word:
+                    if text.casefold() in ('.op', '.ends', '.else', '.endif'):
+                        cards.append((text, True))
+                elif kind == '.' or kind == 'K' and len(words) >= 4 or kind == 'A' and len(words) >= 10:
+                    cards.append((_unpacked(text) if text.lower().startswith('.subckt') else text, False))
+        # Beside a whole circuit a single visible word is a net name.
+        self.cards = [card for card, unsure in cards if not (unsure and self.complete)
+                      and card.strip().casefold() != '.end']
 
         # ノード名の復元: numeric ノード → named ノード
         # spice_lines 中のノード番号を、発見順に名前付きノードに置換
@@ -619,37 +611,22 @@ class SchemdrawToCir:
         lines = []
         lines.append(f"* {self.title}")
         lines.extend(self.remarks)
-        if self.raw_spice_lines:
-            # The hidden cards are the whole circuit; a part drawn in addition
-            # has no card, and its nodes are not known by name.
-            known = {line.split()[0].casefold() for line in
-                     self.raw_spice_lines + self.added_lines + self.directives + self.exact_directives
-                     if line.strip()}
+        if self.complete:
+            # A part drawn in addition has no card; its nodes have no names.
+            known, depth = set(), 0
+            for line in '\n'.join(self.cards).splitlines():
+                word = (line.split() or [''])[0].casefold()
+                depth += (word == '.subckt') - (word == '.ends')
+                if not depth:
+                    known.add(word)
             lines.extend(f'* WARNING: {name} is drawn but has no card: '
                          'it is missing from this netlist'
-                         for name in (line.split()[0] for line in self.spice_lines if line.strip())
-                         if not known & ({name.casefold()} | self.drawn_as.get(name, set())))
-        lines.extend(self.raw_spice_lines or self.spice_lines)
-        lines.extend(self.added_lines)
-        for d in self.directives:
-            # NetlistParser packs multi-line directives (e.g. .subckt ... .ends
-            # bodies) into a single SpiceDirective.text with embedded real
-            # newlines. cir_to_schemdraw stores them as Annotate labels with
-            # the newlines escaped to literal "\n" so the Python string fits
-            # on one source line. Restore real newlines on the way back out
-            # so each internal component reappears on its own SPICE line and
-            # any downstream tooling (lint, count-based round-trip checks)
-            # sees the .subckt body as the multi-line block it really is.
-            # A single-line card may hold a path such as C:\\new.
-            # Inside a block it stays in a quoted file name.
-            d_restored = re.sub(
-                r'(\.(?:inc|include|lib)\s+(?:"[^"]*"|(?:(?!\\n\.)\S)*\.\w+(?=\\n)))|\\n', lambda m: m[1] or '\n', d,
-                flags=re.IGNORECASE) if d.lower().startswith('.subckt') else d
-            lines.append(d_restored)
-        lines.extend(self.exact_directives)
-        if not any(d.lower().split()[:1] == ['.end']
-                   for d in self.directives + self.exact_directives):
-            lines.append('.end')
+                         for name in (line.split()[0] for line in self.spice_lines)
+                         if not known & {name.casefold(), self.drawn_as.get(name)})
+        else:
+            lines.extend(self.spice_lines)
+        lines.extend(self.cards)
+        lines.append('.end')
         return '\n'.join(lines)
 
 

@@ -141,17 +141,19 @@ def test_a_net_named_like_a_card_is_still_a_net(name, tmp_path, monkeypatch) -> 
 
 
 @pytest.mark.parametrize("path", [r'"C:\new\load.inc"', r'C:\new\load.inc', r'models\new\load.inc',
-                                  r'C:\rev.2\new\load.inc', 'load.inc'])
+                                  r'C:\rev.2\new\load.inc', 'load.inc',
+                                  r'models\new\load.inc ; note', r'models\new\load', r'"C:\my new\new.inc"',
+                                  'load.inc\n* rev.2'])
 def test_a_path_in_an_older_script_stays_on_one_line(path) -> None:
     schemdraw = pytest.importorskip("schemdraw")
     import schemdraw.elements as elm
     from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
     with schemdraw.Drawing(show=False) as d:
         for text in ("SPICELINE:R1 a 0 1k",
-                     r'.subckt cell p n\n.include ' + path + r'\nR2 p n 1k\n.ends'):
+                     r'.subckt cell p n\n.include ' + path.replace('\n', r'\n') + r'\nR2 p n 1k\n.ends'):
             d.add(elm.Annotate().at((0, 0)).delta(1, 1).label(text))
     assert schemdraw_to_cir(d).splitlines()[1:] == [
-        "R1 a 0 1k", ".subckt cell p n", ".include " + path, "R2 p n 1k", ".ends", ".end"]
+        "R1 a 0 1k", ".subckt cell p n", *(".include " + path).split("\n"), "R2 p n 1k", ".ends", ".end"]
 
 
 @pytest.mark.parametrize("card", ["A1 1 0 0 0 0 0 2 0 BUF", "SPICELINE:R2 b 0 2k", "K1 L1 L2 .9", ".tran 1m", ".op"])
@@ -183,3 +185,37 @@ def test_a_drawn_part_never_vanishes_silently(prefix, hidden) -> None:
     assert "R2 1 2 2k" in lines
     for name in ("V1", "R1"):
         assert any(line.startswith((name + " ", f"* WARNING: {name} ")) for line in lines), lines
+
+
+def _by_hand(*labels, hidden=False, parts=()) -> list:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        for i, (kind, label) in enumerate(parts):
+            d.add(getattr(elm, kind)().at((3 * i, 3)).down().label(label))
+            d.add(elm.Ground())
+        for text in labels:
+            d.add((elm.Annotate().at((2, 4)).delta(1, 1) if hidden else elm.Label().at((2, 4))).label(text))
+    return schemdraw_to_cir(d).splitlines()[1:]
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("end", [".ends cell", ".ends"])
+@pytest.mark.parametrize("prefix", ["CARD:", "SPICELINE:"])
+def test_cards_keep_the_order_in_which_they_are_written(prefix, end, hidden) -> None:
+    if hidden and end == ".ends":
+        end = ".ENDS"
+    cards = [prefix + "V1 a 0 1", prefix + "X1 a 0 cell", ".subckt cell p n", prefix + "R1 p n 1k", end, ".tran 1"]
+    plain = [card.replace(prefix, "") for card in cards] + [".end"]
+    if hidden or " " in end:
+        assert _by_hand(*cards, hidden=hidden) == plain
+    assert _by_hand("\n".join(cards)) == plain
+
+
+def test_a_model_or_an_inner_card_does_not_stand_for_a_drawn_part() -> None:
+    parts = [("Diode", "D1\nD2")]
+    warning = "* WARNING: D1 is drawn but has no card: it is missing from this netlist"
+    assert warning in _by_hand("CARD:V1 1 0 1", "CARD:D2 1 0 D2", ".model D2 D", hidden=True, parts=parts)
+    assert warning in _by_hand("CARD:V1 1 0 1", ".subckt c p n", "CARD:D1 p n x", ".ends c", hidden=True, parts=parts)
+    assert warning not in _by_hand("CARD:V1 1 0 1", "CARD:D1 1 0 D2", hidden=True, parts=parts)
