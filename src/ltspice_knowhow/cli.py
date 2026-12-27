@@ -955,10 +955,11 @@ def _replace_keeping_backup(path: Path, old: bytes, new: bytes) -> Path:
             if moved or backup.exists() and os.path.samestat(backup.stat(), before):
                 _move(backup, path)
         except BaseException as second:
-            left = f'. The original is in {backup.name}'
+            if os.path.exists(backup):
+                left = f'. The original is in {backup.name}'
             if not isinstance(second, OSError):
                 exc = second  # interrupted again: do not go on with the next sheet
-        if not left and not path.exists():
+        if not left and not os.path.exists(path):
             left = f'. The sheet is not at its name: look in {backup.name}'
         try:
             os.unlink(name)
@@ -972,6 +973,15 @@ def _replace_keeping_backup(path: Path, old: bytes, new: bytes) -> Path:
             print(f'{path}: stopped{left}', file=sys.stderr)
         raise exc
     return backup
+
+
+def _as_stored(path: Path) -> tuple[str, Path]:
+    """What tells a file from every other one, and the path with the name the
+    folder holds: Windows also takes other letter case and LONGNA~1.ASC."""
+    if path.is_symlink():
+        return os.path.join(os.path.realpath(path.parent), path.name), path
+    real = os.path.realpath(path)
+    return real, path.with_name(os.path.basename(real))
 
 
 def _sheets_under(folder: Path, errors: list) -> List[Path]:
@@ -999,8 +1009,8 @@ def cmd_fix_encoding(args) -> int:
         # A file name the console cannot show must not stop a folder half done.
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(errors='backslashreplace')
-    # Whether each was named, not found in a folder. Keys are text: equal Path
-    # objects can be two files on Windows, such as the two ohm signs.
+    # Each path, and whether it was named, not found in a folder. Keys are text:
+    # equal Path objects can be two files on Windows, such as the two ohm signs.
     sheets = {}
     failed = needed = 0
     for name in args.inputs:
@@ -1008,17 +1018,18 @@ def cmd_fix_encoding(args) -> int:
         if path.is_dir():
             errors = []
             for found in _sheets_under(path, errors):
-                sheets.setdefault(str(found), False)
+                key, found = _as_stored(found)
+                sheets.setdefault(key, (found, False))
             for exc in errors:
                 print(f'{exc.filename}: folder not read, {exc}', file=sys.stderr)
             failed += len(errors)
-        elif path.suffix.lower() == '.asc' and path.is_file():
-            sheets[str(path)] = True
+        elif path.is_file() and _as_stored(path)[1].suffix.lower() == '.asc':
+            key, path = _as_stored(path)
+            sheets[key] = (path, True)
         else:
             print(f'{path}: not an .asc file or a folder', file=sys.stderr)
             failed += 1
-    for name, named in sheets.items():
-        path = Path(name)
+    for path, named in sheets.values():
         try:
             raw = path.read_bytes()
             try:

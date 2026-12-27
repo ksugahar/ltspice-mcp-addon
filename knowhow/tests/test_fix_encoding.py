@@ -189,6 +189,54 @@ def test_names_that_only_windows_paths_take_for_equal_are_two_sheets(tmp_path, c
     assert "2 .asc file(s), 2 found to fix, 0 failed" in capsys.readouterr().out
 
 
+@pytest.mark.skipif(os.name != "nt", reason="names of a Windows folder")
+def test_other_spellings_of_a_name_are_one_sheet(tmp_path, monkeypatch, capsys) -> None:
+    path = tmp_path / "Circuit.asc"
+    path.write_bytes(BROKEN["utf-8"])
+    monkeypatch.chdir(tmp_path)
+    names = ["CIRCUIT.ASC", "Circuit.asc", str(path), str(tmp_path).upper()]
+    assert cli.main(["--fix-encoding", "--dry-run", *names]) == 1
+    assert "1 .asc file(s), 1 to fix, 0 failed" in capsys.readouterr().out
+    assert cli.main(["--fix-encoding", *names]) == 0
+    assert "1 .asc file(s), 1 found to fix, 0 failed" in capsys.readouterr().out
+    assert sorted(os.listdir(tmp_path)) == ["Circuit.asc", "Circuit.asc.bak"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="names of a Windows folder")
+@pytest.mark.parametrize("name, code", [("LongCircuitName.asc", 0), ("LongCircuitName.ascii", 1)])
+def test_a_short_name_does_not_replace_the_long_one(name, code, tmp_path) -> None:
+    import ctypes
+    path = tmp_path / name
+    path.write_bytes(BROKEN["utf-8"])
+    kernel = ctypes.windll.kernel32
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.CreateFileW(str(path), 0x1F01FF, 7, None, 3, 0, None))
+    done = kernel.SetFileShortNameW(handle, "LONGCI~1.ASC")
+    kernel.CloseHandle(handle)
+    if not done:
+        pytest.skip("this drive or account cannot set short names")
+    assert cli.main(["--fix-encoding", str(tmp_path / "LONGCI~1.ASC")]) == code
+    assert sorted(os.listdir(tmp_path)) == ([name] if code else [name, name + ".bak"])
+
+
+def test_an_interrupt_after_the_restoring_names_no_backup(tmp_path, monkeypatch, capsys) -> None:
+    path, real, calls = tmp_path / "a.asc", cli._move, []
+    path.write_bytes(BROKEN["utf-8"])
+
+    def stop(src, dst):
+        calls.append(src)
+        if len(calls) == 2:
+            raise OSError("in use")
+        real(src, dst)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+    monkeypatch.setattr(cli, "_move", stop)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["--fix-encoding", str(path)])
+    assert ".bak" not in capsys.readouterr().err
+    assert path.read_bytes() == BROKEN["utf-8"] and os.listdir(tmp_path) == ["a.asc"]
+
+
 def test_an_empty_sheet_without_a_last_newline_is_a_sheet() -> None:
     raw = b"Version 4\nSHEET 1 880 680"
     assert repair_sheet_bytes(codecs.BOM_UTF8 + raw)[1] == raw
