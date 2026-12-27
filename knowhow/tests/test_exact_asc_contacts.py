@@ -349,3 +349,62 @@ def test_a_prefix_on_the_sheet_makes_a_block_a_plain_card(tmp_path, attributes, 
                     asy_search_dirs=[str(tmp_path)])
     assert card in netlist.splitlines()
     assert ".subckt" not in netlist
+
+
+def test_every_member_of_a_mos_array_has_its_own_source_bulk_and_open_pins():
+    """Recorded from LTspice 26."""
+    part = "FLAG 48 0 d\nFLAG 0 80 g\nSYMBOL nmos 0 0 R0\nSYMATTR InstName M1[1:0]\nSYMATTR Value NMOS\n"
+    cards = _read(part + "FLAG 48 96 s[1:0]\n").splitlines()
+    assert "M1[1] d g s[1] s[1] NMOS" in cards
+    assert "M1[0] d g s[0] s[0] NMOS" in cards
+    cards = _read(part).splitlines()
+    assert "M1[1] d g NC_01 NC_02 NMOS" in cards
+    assert "M1[0] d g NC_03 NC_04 NMOS" in cards
+
+
+def test_a_child_sheet_keeps_its_whole_dotted_name(tmp_path):
+    pins = ("PIN 16 16 TOP 0\nPINATTR PinName a\nPINATTR SpiceOrder 1\n"
+            "PIN 16 96 BOTTOM 0\nPINATTR PinName b\nPINATTR SpiceOrder 2\n")
+    ports = "Version 4\nSHEET 1 880 680\nFLAG 16 16 a\nIOPIN 16 16 In\nFLAG 16 96 b\nIOPIN 16 96 Out\n"
+    (tmp_path / "unit.v2.asy").write_text("Version 4\nSymbolType BLOCK\n" + pins, encoding="utf-8")
+    (tmp_path / "unit.v2.asc").write_text(ports + RESISTOR, encoding="utf-8")
+    (tmp_path / "unit.asc").write_text(ports + RESISTOR.replace("Value 1", "Value 9"), encoding="utf-8")
+    netlist = _read("FLAG 16 16 in\nFLAG 16 96 0\nSYMBOL unit.v2 0 0 R0\nSYMATTR InstName X1\n",
+                    asy_search_dirs=[str(tmp_path)])
+    assert "R1 a b 1" in netlist.splitlines()
+
+
+def test_a_line_break_in_a_comment_starts_no_card():
+    netlist = _read(RESISTOR + "FLAG 16 16 in\nFLAG 16 96 0\nTEXT 0 200 Left 2 ;* WARNING: note\\nR2 in 0 1\n")
+    assert not any(line.startswith("R2") for line in netlist.splitlines())
+
+
+def _same(first, second):
+    return topology_equivalent(f"* t\n{first}\n.end\n", f"* t\n{second}\n.end\n")
+
+
+def test_bracketed_substrate_is_the_node_itself():
+    deck = "Q1 c b e {} qq\n.model qq NPN\nV1 sub 0 1"
+    assert not _same(deck.format("[sub]"), deck.format("[0]"))[0]
+    assert _same(deck.format("[sub]"), deck.format("sub"))[0]
+
+
+@pytest.mark.parametrize("tail, rail", [
+    (".include load.inc", "a"),
+    ("X1 out 0 amp\n.subckt amp o g\nR2 o $G_in 1k\n.ends", "$G_in"),
+])
+def test_nets_reached_from_elsewhere_compare_by_name(tail, rail):
+    deck = "V1 {} 0 1\nR1 {} 0 1k\n" + tail
+    equal, detail = _same(deck.format(rail, "b"), deck.format("b", rail))
+    assert not equal and "Net names matter" in detail["reason"]
+    equal, detail = _same(deck.format(rail, "b"), deck.format(rail, "b"))
+    assert equal and "reason" not in detail
+
+
+def test_library_lines_leave_net_names_free():
+    assert _same("V1 a 0 1\n.lib parts.lib", "V1 b 0 1\n.lib parts.lib")[0]
+
+
+def test_any_unresolved_part_prevents_a_true_answer():
+    deck = "* WARNING: Block loop: recursive child sheet\nV1 a 0 1"
+    assert not _same(deck, deck)[0]

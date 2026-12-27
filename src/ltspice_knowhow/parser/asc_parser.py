@@ -1117,13 +1117,7 @@ class NetlistExtractor:
                 lines.append(f'* @sym={sym.symbol_type}')
             name, body = spice_line.split(maxsplit=1)
             array = re.fullmatch(r'(.*)\[(\d+):(\d+)\]', name)
-            prefix, _, pins, terms, _, _ = self.resolved[id(sym)]
-            node_count = len(terms)
-            if prefix == 'A' and pins:
-                node_count = 8
-            elif prefix == 'X' and pins:
-                node_count = max(node_count, max(pin.spice_order for pin in pins))
-
+            node_count = self._card_nodes
             fields = body.split(maxsplit=node_count)
             nodes = fields[:node_count]
             buses = [self._range(node) for node in nodes]
@@ -1142,6 +1136,9 @@ class NetlistExtractor:
                     for pin, bus in enumerate(buses):
                         if bus and len(bus[1]) == len(indices):
                             instance[pin] = f'{bus[0]}[{bus[1][slot]}]'
+                        elif slot and nodes[pin] in self._open_nodes:
+                            # Every member of an array has open pins of its own.
+                            instance[pin] = self._anonymous_name(nodes[pin][:3], 2)
                     lines.append(f'{stem}[{index}] {" ".join(instance)}')
             else:
                 if any(buses):
@@ -1171,7 +1168,8 @@ class NetlistExtractor:
                         lines.append(sub)
 
             elif text.text.startswith(';* WARNING:'):
-                lines.append(_decode_directive(text.text[1:]))
+                # A comment is one line, also with a written line break in it.
+                lines.append(' '.join(_decode_directive(text.text[1:]).split()))
 
         for library in self.libraries.values():
             card = f'.lib {library}'
@@ -1195,7 +1193,7 @@ class NetlistExtractor:
 
     def _add_block(self, sym, pins):
         name = sym.symbol_type
-        relative = Path((sym.symbol_path or name).replace(chr(92), '/')).with_suffix('.asc')
+        relative = Path((sym.symbol_path or name).replace(chr(92), '/') + '.asc')
         child = next((Path(root) / candidate
                       for root in self.asc.asy_search_dirs
                       for candidate in dict.fromkeys((relative, Path(relative.name)))
@@ -1387,6 +1385,7 @@ class NetlistExtractor:
         """名前未割り当てのグループに自動名を付ける"""
         self._reserved_names = {flag.name.casefold() for flag in self.asc.flags}
         self._name_counters = {}
+        self._open_nodes = set()
         for group in net_groups:
             # 既に名前があるか
             existing_name = None
@@ -1413,7 +1412,10 @@ class NetlistExtractor:
         while f'{prefix}{number:0{width}d}'.casefold() in self._reserved_names:
             number += 1
         self._name_counters[counter] = number
-        return f'{prefix}{number:0{width}d}'
+        name = f'{prefix}{number:0{width}d}'
+        if counter == 'open':
+            self._open_nodes.add(name)
+        return name
 
     def _get_node_at(self, coord: Tuple[int,int]) -> str:
         """座標のノード名を取得"""
@@ -1468,6 +1470,7 @@ class NetlistExtractor:
                     # LTspice allocates an open-node number before tying the slot to common.
                     self._anonymous_name('NC_', 2)
                 slots.append(connected.get(slot, common))
+            self._card_nodes = 8
             return ' '.join([name, *slots, *tail])
 
         if prefix in ('R', 'C', 'L') and len(terms) > 2:
@@ -1495,14 +1498,13 @@ class NetlistExtractor:
                          range(self._missing_mos_nodes, self._missing_mos_nodes + missing))
             self._missing_mos_nodes += missing
         if prefix == 'M' and len(nodes) == 3:
-            model = tail[0].split(maxsplit=1)[0] if tail else ''
-            vdmos = re.compile(rf'^\.model\s+{re.escape(model)}\s+VDMOS\b', re.I)
-            if not any(vdmos.match(text.text.strip()) for text in self.asc.texts if text.is_directive):
-                nodes.append(nodes[-1] if terms[-1] in self._attached else self._anonymous_name('NC_', 2))
+            # LTspice writes the bulk also for a VDMOS model.
+            nodes.append(nodes[-1] if terms[-1] in self._attached else self._anonymous_name('NC_', 2))
         if prefix == 'Q' and len(nodes) == 4:
             nodes[3] = f'[{nodes[3]}]'
         elif prefix == 'Q' and len(nodes) == 3 and (sym.prefix or spice_model):
             nodes.append('0')
+        self._card_nodes = len(nodes)
         return ' '.join([name, *nodes, *tail])
 
 

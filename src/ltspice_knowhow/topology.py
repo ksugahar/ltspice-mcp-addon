@@ -51,6 +51,9 @@ def _spice_words(line):
     return re.findall(r"""(?:[^\s"']|"[^"]*"|'[^']*')+""", line)
 
 
+_AUTO_NET = re.compile(r'(?:n|p|nc_|mp_)\d+$')
+
+
 def _graph(netlist: str):
     parser = NetlistParser().parse_string(netlist)
     models = AscGenerator._local_model_types(parser)
@@ -59,7 +62,11 @@ def _graph(netlist: str):
     if parser.discarded_device_title:
         unsupported.append('ambiguous title')
     unsupported.extend(line.strip() for line in netlist.splitlines()
-                       if line.lstrip().startswith('* WARNING:') and 'missing' in line.casefold())
+                       if line.lstrip().startswith('* WARNING:')
+                       and 'one net carries several labels' not in line)
+    # An included file can hold parts that meet this deck by net name.
+    # (.lib takes only models and subcircuits from a file.)
+    include = any(directive_keyword(d.text) in {'.inc', '.include'} for d in parser.directives)
     definitions = []
     for comp in parser.components:
         kind = comp.name[0].upper()
@@ -90,6 +97,8 @@ def _graph(netlist: str):
                 unsupported.append(f'{comp.name}: ambiguous BJT model or substrate')
         if kind == 'Q' and len(pins) == 3:
             pins.append('0')
+        if kind == 'Q':  # LTspice writes the substrate node as [node]
+            pins[3] = re.sub(r'^\[(.*)\]$', r'\1', pins[3])
         if kind == 'J' and len(words) >= 6:
             fifth, sixth = words[4:6]
             if fifth.casefold() in models or sixth.casefold() == 'off' or '=' in sixth:
@@ -165,7 +174,9 @@ def _graph(netlist: str):
         for position, pin in enumerate(pins):
             net = '0' if _is_ground(pin) else pin.casefold()
             if net not in nodes:
-                nodes[net] = vertex(('net', net == '0'))
+                # A global net is also reached from inside subcircuits.
+                fixed = net.startswith('$g_') or include and not _AUTO_NET.match(net)
+                nodes[net] = vertex(('net', net == '0', net if fixed else ''))
             edge(index, nodes[net], 'pin' if symmetric else f'pin:{position}')
             pin_count += 1
 
@@ -215,6 +226,10 @@ def _component_sizes(adjacency):
     return sorted(sizes)
 
 
+NET_NAMES = ("Net names matter here ($G_ net, or .include whose file is not read), "
+             "and the circuits do not match name by name")
+
+
 def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
     """Decide pin-aware isomorphism within a bounded search."""
     deadline = monotonic() + 2
@@ -229,7 +244,11 @@ def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
         info["reason"] = "Unsupported topology: " + ", ".join(dict.fromkeys(ua + ub))
         return False, info
     if Counter(ca) != Counter(cb):
+        if Counter(c[:2] for c in ca) == Counter(c[:2] for c in cb):
+            info["reason"] = NET_NAMES
         return False, info
+    if any(c[0] == 'net' and c[2] for c in ca):
+        info["reason"] = NET_NAMES  # cleared when the circuits match
     if _component_sizes(a) != _component_sizes(b):
         return False, info
     if len(a) >= 850:
@@ -266,7 +285,10 @@ def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
         return False
 
     try:
-        return match(0), info
+        same = match(0)
+        if same:
+            info.pop("reason", None)
+        return same, info
     except TimeoutError:
         info["reason"] = "Exact comparison exceeded the time limit"
         return False, info

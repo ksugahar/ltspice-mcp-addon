@@ -1419,6 +1419,16 @@ class AscGenerator:
             return (words[0], tuple("0" if w.casefold() == "gnd" else w.casefold() for w in words[1:pins + 1]),
                     tuple(words[pins + 1:]))
 
+        models = self._local_model_types(parser)
+
+        def forms(card, pins):
+            # LTspice writes "M1 d g s MX" of a VDMOS as "M1 d g s s MX".
+            yield tokens(card, pins)
+            words = card.split()
+            if (words[0][0] in 'Mm' and len(words) > 4
+                    and models.get(words[4].casefold(), '').startswith('vdmos')):
+                yield tokens(' '.join(words[:4] + words[3:]), 4)
+
         for attempt in range(3):
             if self.own_symbols is not None:
                 self.own_symbols.clear()
@@ -1442,7 +1452,7 @@ class AscGenerator:
             failed = set()
             for card, pins, ident in expected:
                 candidates = cards.get(card.split()[0], [])
-                match = next((line for line in candidates if tokens(card, pins) == tokens(line, pins)), None)
+                match = next((line for line in candidates if any(form == tokens(line, len(form[1])) for form in forms(card, pins))), None)
                 if match is None:
                     failed.add(ident)
                 else:
