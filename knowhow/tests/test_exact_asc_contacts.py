@@ -230,3 +230,69 @@ SYMATTR InstName X2
     assert "* WARNING: Block cell: child sheet is missing" in _read(
         body, asy_search_dirs=[tmp_path]
     )
+
+def test_digital_common_fills_unconnected_slots(tmp_path):
+    (tmp_path / "gate.asy").write_text("""Version 4
+SymbolType CELL
+SYMATTR Prefix A
+SYMATTR SpiceModel BUF
+PIN 0 0 LEFT 0
+PINATTR SpiceOrder 1
+PIN 0 32 RIGHT 0
+PINATTR SpiceOrder 6
+PIN 0 64 BOTTOM 0
+PINATTR SpiceOrder 8
+""", encoding="utf-8")
+    deck = _read("""FLAG 0 0 inp
+FLAG 0 64 common
+SYMBOL gate 0 0 R0
+SYMATTR InstName A1
+SYMATTR SpiceLine gain=2
+""", asy_search_dirs=[tmp_path])
+    assert "A1 inp common common common common common common common BUF gain=2" in deck
+
+
+def test_library_override_preserves_file_role(tmp_path):
+    (tmp_path / "cell.asy").write_text("""Version 4
+SymbolType CELL
+SYMATTR Prefix X
+SYMATTR SpiceModel stock.sub
+SYMATTR Value2 cell
+PIN 0 0 LEFT 0
+PINATTR SpiceOrder 1
+PIN 0 32 RIGHT 0
+PINATTR SpiceOrder 2
+""", encoding="utf-8")
+    deck = _read("""FLAG 0 0 inp
+FLAG 0 32 0
+SYMBOL cell 0 0 R0
+SYMATTR InstName X1
+SYMATTR SpiceModel replacement
+SYMATTR Value ignored
+SYMATTR SpiceLine x=1
+""", asy_search_dirs=[tmp_path])
+    assert "X1 inp 0 cell\n.lib replacement\n" in deck
+
+
+def test_mos_four_pins_keep_explicit_bulk(tmp_path):
+    (tmp_path / "fet.asy").write_text("""Version 4
+SymbolType CELL
+SYMATTR Prefix MN
+SYMATTR Value NMOS
+PIN 0 0 LEFT 0
+PINATTR SpiceOrder 1
+PIN 0 32 LEFT 0
+PINATTR SpiceOrder 2
+PIN 0 64 LEFT 0
+PINATTR SpiceOrder 3
+PIN 0 96 LEFT 0
+PINATTR SpiceOrder 4
+""", encoding="utf-8")
+    deck = _read("""FLAG 0 0 drain
+FLAG 0 32 gate
+FLAG 0 64 source
+FLAG 0 96 bulk
+SYMBOL fet 0 0 R0
+SYMATTR InstName M1
+""", asy_search_dirs=[tmp_path])
+    assert "M1 drain gate source bulk NMOS" in deck

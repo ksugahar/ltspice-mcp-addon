@@ -926,6 +926,8 @@ class AscParser:
             elif fields == ['SymbolType', 'BLOCK']:
                 block = True
         original_prefix = attributes.get('Prefix', '')
+        original_model = attributes.get('SpiceModel', '')
+        default_lines = (attributes.get('SpiceLine', ''), attributes.get('SpiceLine2', ''))
         for key, value in sym.overrides.items():
             attributes[key] = value
         prefix = attributes.get('Prefix', '' if source else SYMBOL_TO_SPICE.get(sym.symbol_type, 'X'))
@@ -938,7 +940,42 @@ class AscParser:
             )
         else:
             terms = self.get_component_terminals(sym)
-        return (prefix.upper()[:1] or 'X', attributes, pins, terms, block and not original_prefix, original_prefix)
+        prefix = prefix.upper()[:1] or 'X'
+        short = original_prefix.upper() == 'J' and len(terms or ()) == 2
+        if short:
+            prefix = 'J'
+        inline_block = block and bool(original_prefix)
+        block = block and not original_prefix
+        value, value2, spice_model, spice_line, spice_line2 = (
+            attributes.get(key, '') for key in ('Value', 'Value2', 'SpiceModel', 'SpiceLine', 'SpiceLine2')
+        )
+        file_extensions = ('.lib', '.sub', '.cir', '.mod')
+        # A file-backed symbol keeps the file role when an instance replaces its name.
+        model_is_file = prefix == 'X' and (
+            original_model.casefold().endswith(file_extensions)
+            or (not original_model and 'SpiceModel' not in sym.overrides
+                and spice_model.casefold().endswith(file_extensions))
+        )
+        library = attributes.get('ModelFile', '') if prefix == 'X' else ''
+        if model_is_file:
+            library = library or spice_model
+            if sym.prefix and not original_prefix.upper().startswith('X') and value:
+                tail = [value]
+            else:
+                tail = [value2 or value or sym.symbol_type]
+                tail.extend(line for line in default_lines if '=' in line)
+        elif block:
+            params = ' '.join(item for item in (value, spice_line, spice_line2) if '=' in item)
+            tail = [sym.symbol_type, 'params:', params] if params else [sym.symbol_type]
+        else:
+            if inline_block and spice_model == value:
+                spice_model = ''
+            if prefix == 'X' and value2 == value and 'Value2' not in sym.overrides:
+                value2 = ''
+            tail = [spice_model, value, value2, spice_line, spice_line2]
+        attributes['_CardTail'] = [item for item in tail if item and item != '""']
+        attributes['_Library'] = library
+        return (prefix, attributes, pins, terms, block, original_prefix)
 
     def get_component_terminals(self, sym: AscSymbol) -> Optional[Tuple[Tuple[int,int], ...]]:
         """シンボルの端子座標を計算（4端子、2端子、3端子、5端子、.asy、または推定）"""
@@ -1018,6 +1055,7 @@ class NetlistExtractor:
         # Notes a caller must see: they go into the netlist as comments,
         # because Python warnings do not reach a tool's caller.
         self.notes = []
+        self._missing_mos_nodes = 0
         for group in net_groups:
             labels = {}
             for flag in self.asc.flags:
@@ -1333,46 +1371,32 @@ class NetlistExtractor:
         elif prefix == 'X' and sym.prefix and original_prefix.upper() != 'X':
             name = f'X§{name}'
         spice_model = default('SpiceModel')
-        model_file = spice_model.casefold().endswith(('.lib', '.sub', '.cir', '.mod'))
-        library = default('ModelFile') or (spice_model if model_file else '')
+        library = attributes['_Library']
         if library:
             self.libraries.setdefault(library.casefold(), library)
-        value = default('Value') or spice_model
-        value2 = default('Value2')
+        tail = attributes['_CardTail']
         if block:
             self._add_block(sym, pins)
-            params = ' '.join(part for part in (sym.value, sym.spice_line, sym.spice_line2)
-                              if '=' in part)
-            value = sym.symbol_type + (f' params: {params}' if params else '')
-            value2 = ''
-        if prefix == 'X' and not block:
-            value = sym.value or default('Value') or spice_model or sym.symbol_type
-            if spice_model.casefold().endswith(('.lib', '.sub', '.cir', '.mod')):
-                value = value2 if value2 and value2 != '""' else default('Value') or sym.symbol_type
-                value2 = ''
-            else:
-                if value2 == value:
-                    value2 = ''
-                if spice_model and '=' in value:
-                    value = f'{spice_model} {value}'
-                elif not spice_model and '=' in value:
-                    value = f'{sym.symbol_type} {value}'
-        elif prefix in ('V', 'I') and sym.spice_model:
-            value = f'{sym.spice_model} {sym.value}'.strip()
-        extra = [value2, default('SpiceLine'), default('SpiceLine2')]
-        if prefix == 'X':
-            extra = [] if block else [value2, *(item for item in extra[1:] if '=' in item)]
-        tail = [token for token in (value, *extra) if token and token != '""']
 
-        # A-element (digital/special function): 8-slot pin format
         if prefix == 'A' and pins:
-            slots = ['0'] * 8
-            for pin, term in zip(pins, terms):
-                if 1 <= pin.spice_order <= 8 and term in self._attached:
-                    slots[pin.spice_order - 1] = self._get_node_at(term)
-            model_name = spice_model or default('Value') or sym.symbol_type.upper()
-            params = [item for item in (sym.value, *extra) if item and item != '""']
-            return ' '.join([name, *slots, model_name, *params])
+            connected = {pin.spice_order: self._get_node_at(term)
+                         for pin, term in zip(pins, terms) if term in self._attached}
+            common = connected.get(8, '0')
+            slots = []
+            for slot in range(1, 9):
+                if slot not in connected:
+                    # LTspice allocates an open-node number before tying the slot to common.
+                    self._anonymous_name('NC_', 2)
+                slots.append(connected.get(slot, common))
+            return ' '.join([name, *slots, *tail])
+
+        if prefix in ('R', 'C', 'L') and len(terms) > 2:
+            terms = terms[:2]
+        if len(terms) < {'R': 2, 'C': 2, 'L': 2, 'Q': 3}.get(prefix, 0):
+            self.notes.append(f'{name}: missing nodes for prefix {prefix}')
+            return None
+        if prefix == 'Q' and len(terms) > 4:
+            terms = terms[:3]
 
         nodes = None
         if prefix == 'X':
@@ -1384,13 +1408,21 @@ class NetlistExtractor:
                          for order in range(1, max(ordered) + 1)]
         if nodes is None:
             nodes = [self._get_node_at(term) for term in terms]
+        if prefix == 'M' and len(nodes) < 3:
+            self.notes.append(f'{name}: missing MOSFET nodes')
+            missing = 4 - len(nodes)
+            nodes.extend(f'unconnected_pin{index}' for index in
+                         range(self._missing_mos_nodes, self._missing_mos_nodes + missing))
+            self._missing_mos_nodes += missing
         if prefix == 'M' and len(nodes) == 3:
-            model = value.split(maxsplit=1)[0] if value else ''
+            model = tail[0].split(maxsplit=1)[0] if tail else ''
             vdmos = re.compile(rf'^\.model\s+{re.escape(model)}\s+VDMOS\b', re.I)
             if not any(vdmos.match(text.text.strip()) for text in self.asc.texts if text.is_directive):
-                nodes.append(nodes[-1])
-        if prefix == '@':
-            tail = [token for token in (sym.value, *extra) if token and token != '""']
+                nodes.append(nodes[-1] if terms[-1] in self._attached else self._anonymous_name('NC_', 2))
+        if prefix == 'Q' and len(nodes) == 4:
+            nodes[3] = f'[{nodes[3]}]'
+        elif prefix == 'Q' and len(nodes) == 3 and (sym.prefix or spice_model):
+            nodes.append('0')
         return ' '.join([name, *nodes, *tail])
 
 
