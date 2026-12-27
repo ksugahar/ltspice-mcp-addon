@@ -251,3 +251,40 @@ def test_a_block_written_beside_hidden_cards_keeps_its_delimiters(hidden) -> Non
         for card in cards:
             d.add(elm.Label().at((2, 1)).label(card if card[0] == "." else "SPICELINE:" + card))
     assert schemdraw_to_cir(d).splitlines()[1:] == ["V1 a 0 1"] * hidden + cards + [".end"]
+
+
+@pytest.mark.parametrize("labels, card", [
+    (["R3", "1k"], "R3 1 0 1k"), (["1k", "R3"], "R3 1 0 1k"), (["R3\n1k"], "R3 1 0 1k"),
+    (["R3 1k"], "R3 1 0 1k"), (["R3", "1k", "tc=0.1"], "R3 1 0 1k tc=0.1"),
+    ([["+", "R3", "-"], "1k"], "R3 1 0 1k"), (["R3", "1k", "CARD:R4 a 0 2k"], "R3 1 0 1k"),
+])
+def test_a_part_keeps_its_value_however_it_is_labelled(labels, card) -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        part = elm.Resistor().at((0, 3)).down()
+        for label in labels:
+            part.label(label)
+        d.add(part)
+        d.add(elm.Ground())
+    lines = schemdraw_to_cir(d).splitlines()
+    assert lines[1] == card
+    assert ("R4 a 0 2k" in lines) == (len(labels) == 3 and "CARD" in labels[2])
+
+
+def test_cards_on_parts_and_in_lists_are_read() -> None:
+    schemdraw = pytest.importorskip("schemdraw")
+    import schemdraw.elements as elm
+    from ltspice_knowhow.parser.schemdraw_to_cir import schemdraw_to_cir
+    with schemdraw.Drawing(show=False) as d:
+        d.add(elm.Resistor().at((0, 3)).down().label("R1\n1k").label("K1 L1 L2 .9", loc="bottom"))
+        d.add(elm.Ground())
+        d.add(elm.Line().at((9, 0)).right().label(["SPICELINE:L1 a 0 1m", "SPICELINE:L2 b 0 1m"]))
+    assert schemdraw_to_cir(d).splitlines()[1:] == [
+        "R1 1 0 1k", "K1 L1 L2 .9", "L1 a 0 1m", "L2 b 0 1m", ".end"]
+
+
+def test_a_block_keeps_a_prefixed_delimiter() -> None:
+    cards = [".if 1", "SPICELINE:R1 a 0 1k", "DIRECTIVE:.else", "SPICELINE:R2 a 0 2k", ".endif"]
+    assert _by_hand(*cards) == [".if 1", "R1 a 0 1k", ".else", "R2 a 0 2k", ".endif", ".end"]

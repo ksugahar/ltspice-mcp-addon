@@ -40,8 +40,7 @@ def decode_sheet(raw: bytes) -> str:
     Latin-1, so such a sheet gets a warning, as a comment that every reader
     of the sheet passes on."""
     text = decode_asc_bytes(raw)
-    if (raw.isascii() or raw[:2] in (b"\xff\xfe", b"\xfe\xff")
-            or raw[:400].count(0) > len(raw[:400]) // 4):
+    if raw.isascii() or raw[:2] in (b"\xff\xfe", b"\xfe\xff") or _bare_utf16(raw):
         return text
     try:
         raw.decode("utf-8")
@@ -50,6 +49,21 @@ def decode_sheet(raw: bytes) -> str:
     return text.rstrip("\r\n") + (
         "\nTEXT 0 0 Left 2 ;* WARNING: This sheet file is UTF-8, which LTspice reads as Latin-1: "
         "it sees other characters in names and values such as 10\u00b5\n")
+
+
+def _bare_utf16(raw: bytes) -> str:
+    """The UTF-16 codec of bytes without a mark, or an empty string.
+
+    Sheets and netlists begin with ASCII text, whatever follows. Elsewhere a
+    quarter-or-more NUL density is a reliable tell."""
+    head = raw[:400]
+    if len(raw) >= 4 and raw[0] and raw[2] and not raw[1] and not raw[3]:
+        return "utf-16-le"
+    if len(raw) >= 4 and raw[1] and raw[3] and not raw[0] and not raw[2]:
+        return "utf-16-be"
+    if head.count(0) > len(head) // 4:
+        return "utf-16-le" if head[1::2].count(0) >= head[0::2].count(0) else "utf-16-be"
+    return ""
 
 
 def decode_asc_bytes(raw: bytes) -> str:
@@ -77,13 +91,9 @@ def decode_asc_bytes(raw: bytes) -> str:
         return raw[2:].decode("utf-16-be", errors="replace")
     if raw[:3] == b"\xef\xbb\xbf":
         return raw[3:].decode("utf-8", errors="replace")
-    # BOM-less UTF-16: ASCII-range content carries a NUL in every other
-    # byte, so a quarter-or-more NUL density is a reliable tell.
-    head = raw[:400]
-    if head.count(0) > len(head) // 4:
-        if head[1::2].count(0) >= head[0::2].count(0):
-            return raw.decode("utf-16-le", errors="replace")
-        return raw.decode("utf-16-be", errors="replace")
+    bare = _bare_utf16(raw)
+    if bare:
+        return raw.decode(bare, errors="replace")
     for enc in ("utf-8", "cp1252", "latin-1"):
         try:
             return raw.decode(enc)

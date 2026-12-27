@@ -127,52 +127,56 @@ def _unpacked(block: str) -> str:
     return '\n'.join(lines)
 
 
+# Cards of one word, which may as well be the name of a net.
+_BARE = ('.op', '.ends', '.else', '.endif')
+
+# A card in a label of a part or a wire, where a value may stand as well.
+_CARD = re.compile(
+    r'(CARD|SPICELINE|DIRECTIVE):|\.[A-Za-z]+\s'
+    r'|[Kk]\S*(\s+[Ll][^\s=]*){2,}\s+[^\s=]+$|[Aa]\S*(\s+[^\s=]+){9}')
+
+
+def _label_texts(element) -> List[str]:
+    """Every text on an element: labels may be several, and lists."""
+    labels = [getattr(label, 'label', None) for label in getattr(element, '_userlabels', [])]
+    if not any(labels):
+        params = getattr(element, '_userparams', {})
+        labels = [params.get('label')] if isinstance(params, dict) else []
+    texts: List[str] = []
+    for label in labels:
+        texts.extend(str(item) for item in (label if isinstance(label, (list, tuple)) else [label])
+                     if item)
+    return texts
+
+
 def _label_lines(element) -> List[str]:
-    """Every line of every label of an element. The first label of a part is
-    its name; a further one is its value unless it says that it is a card."""
-    texts = [str(label.label) for label in getattr(element, '_userlabels', [])
-             if getattr(label, 'label', None)]
-    if not texts:
-        texts = ['\n'.join(filter(None, _parse_label(element)))]
-    lines = [line for text in texts[:1] for line in text.split('\n')]
-    free = type(element).__name__ in ('Label', 'Annotate')
-    return lines + [line for text in texts[1:] for line in text.split('\n')
-                    if free or line.strip().startswith(('CARD:', 'SPICELINE:', 'DIRECTIVE:'))]
+    """The lines of an element's labels that may be cards."""
+    lines = [line for text in _label_texts(element) for line in text.split('\n')]
+    if type(element).__name__ in ('Label', 'Annotate'):
+        return lines
+    return [line for line in lines if _CARD.match(line.strip())]
 
 
 def _parse_label(element) -> Tuple[Optional[str], Optional[str]]:
-    """要素のラベルからコンポーネント名と値を抽出する。
-
-    schemdraw stores user labels in _userlabels list, each with a .label attribute.
-
-    Returns:
-        (name, value) - どちらもNoneの可能性あり
-    """
-    label_text = None
-
-    # Primary method: _userlabels (schemdraw's actual storage)
-    userlabels = getattr(element, '_userlabels', [])
-    if userlabels:
-        first = userlabels[0]
-        lbl = getattr(first, 'label', None)
-        if lbl:
-            label_text = str(lbl)
-
-    # Fallback: _userparams dict
-    if not label_text:
-        userparams = getattr(element, '_userparams', {})
-        if isinstance(userparams, dict):
-            lbl = userparams.get('label', None)
-            if lbl:
-                label_text = str(lbl)
-
+    """The name and the value written on a part, in one label or in several."""
+    prefix = SCHEMDRAW_TO_SPICE.get(type(element).__name__, '')
+    texts = [line.strip() for text in _label_texts(element) for line in text.split('\n')]
+    texts = [text for text in texts if text and not _CARD.match(text)]
+    if len(texts) > 1:
+        # Signs drawn at the ends of a source; then the name, wherever it stands.
+        texts = [text for text in texts if text not in ('+', '-', '\u2212', '\u2013', '\u2022')]
+        named = [text for text in texts if prefix and re.match(prefix + r'\w*$', text, re.IGNORECASE)]
+        if named and not texts[0].upper().startswith(prefix):
+            texts.remove(named[0])
+            texts.insert(0, named[0])
+    label_text = '\n'.join(texts)
     if not label_text:
         return None, None
 
     # "\n" で分割: "R1\n1k" → name="R1", value="1k"
     parts = label_text.split('\n')
     if len(parts) >= 2:
-        return parts[0].strip(), '\n'.join(p.strip() for p in parts[1:])
+        return parts[0].strip(), ' '.join(p.strip() for p in parts[1:])
     elif len(parts) == 1:
         text = parts[0].strip()
         tokens = text.split()
@@ -530,14 +534,15 @@ class SchemdrawToCir:
                     self.complete |= hidden
                     prefix, card = text.split(':', 1)
                     cards.append((_shown(card) if prefix == 'CARD' else card, False))
-                elif text.startswith('DIRECTIVE:') and not word:
-                    cards.append((_shown(text[len('DIRECTIVE:'):]), False))
+                elif text.startswith('DIRECTIVE:') and (
+                        not word or text[len('DIRECTIVE:'):].casefold() in _BARE):
+                    cards.append((_shown(text[len('DIRECTIVE:'):]), word))
                 elif text.startswith('REMARK:') and not word:
                     self.remarks.append(_shown(text[len('REMARK:'):]))
                 elif text.startswith('NODE:') and hidden:
                     node_names_found.append(_shown(text[len('NODE:'):]))
                 elif word:
-                    if text.casefold() in ('.op', '.ends', '.else', '.endif'):
+                    if text.casefold() in _BARE:
                         cards.append((text, True))
                 elif kind == '.' or kind == 'K' and len(words) >= 4 or kind == 'A' and len(words) >= 10:
                     cards.append((_unpacked(text) if text.lower().startswith('.subckt') else text, False))

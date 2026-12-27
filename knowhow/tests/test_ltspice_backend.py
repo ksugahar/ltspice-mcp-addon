@@ -232,3 +232,11 @@ def test_a_warning_survives_ltspice():
     from ltspice_knowhow.conversion import asc_to_netlist, netlist_to_asc
     net = asc_to_netlist(netlist_to_asc(LTSPICE_NOTE), use_ltspice=True)
     assert "\n* WARNING: U1 is missing" in net
+
+
+def test_a_sheet_that_is_mostly_japanese_is_read():
+    from ltspice_knowhow.conversion import asc_to_netlist
+    sheet = ("Version 4\nSHEET 1 880 680\nTEXT 0 0 Left 2 ;" + "\u62b5\u6297" * 90
+             + "\nSYMBOL res 0 0 R0\nSYMATTR InstName R1\nSYMATTR Value 1k\nFLAG 16 16 a\nFLAG 16 96 0\n")
+    netlist = asc_to_netlist(sheet, use_ltspice=False)
+    assert "R1 a 0 1k" in netlist and "WARNING" not in netlist
