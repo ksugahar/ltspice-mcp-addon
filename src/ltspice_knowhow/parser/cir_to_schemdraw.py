@@ -92,7 +92,7 @@ class CirToSchemdraw:
 
     def _laid_out(self) -> List[str]:
         """The circuit placed and wired as netlist_to_asc draws it."""
-        from .netlist_to_asc import NetlistToAsc
+        from .netlist_to_asc import NetlistToAsc, directive_keyword
         from .sheet_to_schemdraw import body
         # Own subcircuits are drawn as blocks, as netlist_to_sheet does.
         converter = NetlistToAsc(own_symbols={}, title_mode=self.parser.title_mode)
@@ -103,11 +103,11 @@ class CirToSchemdraw:
         for directive in converter.parser.directives:
             if not directive.text:
                 continue
-            keyword = directive.text.split()[0]
+            keyword = directive_keyword(directive.text)
             if not keyword.startswith('.') and keyword[0].upper() != 'K':
                 if keyword.casefold() not in drawn:
                     missing.append(keyword)
-            elif keyword.lower() == '.if':
+            elif keyword != '.subckt' and directive.scoped:
                 missing.append(directive.text.replace(chr(92) + 'n', ' / '))
         if missing:
             raise ValueError('Cannot draw: ' + ', '.join(dict.fromkeys(missing)))

@@ -310,6 +310,7 @@ class AscSymbol:
     value2: str = ''
     spice_model: str = ''
     spice_line: str = ''
+    spice_line2: str = ''
     windows: List[str] = field(default_factory=list)
     symbol_path: str = ''  # full path from SYMBOL line (e.g. 'Opamps\\opamp')
 
@@ -519,7 +520,7 @@ _SHORT_SYMBOLS = {'jumper'}
 # ``SYMATTR Prefix`` when the symbol is not in the hardcoded SYMBOL_TO_SPICE
 # map. Excludes A/K/U (special-function / coupling / opamp) which have their
 # own dedicated handling.
-_SPICE_CLASS_LETTERS = set('RCLVIDQMJEFGHBSTX')
+_SPICE_CLASS_LETTERS = set('RCLVIDQMJEFGHBASTOX')
 
 
 # =============================================================================
@@ -564,10 +565,6 @@ class AsyPin:
 class AsyParser:
     """Parse .asy files to extract pin definitions and ordering."""
 
-    # Cache: symbol_path -> list of AsyPin (sorted by SpiceOrder)
-    _cache: Dict[str, Optional[List[AsyPin]]] = {}
-    _model_cache: Dict[str, str] = {}  # symbol_path -> SpiceModel name
-    _attr_cache: Dict[str, str] = {}   # 'symbol_path|attr:Name|dirs' -> value
     _zip_file: Optional[zipfile.ZipFile] = None
     _zip_path: Optional[Path] = None
 
@@ -633,112 +630,52 @@ class AsyParser:
         return pins
 
     @classmethod
-    def find_and_parse(cls, symbol_path: str,
-                       search_dirs: Optional[List[Path]] = None
-                       ) -> Optional[List[AsyPin]]:
-        """Find and parse .asy for a given symbol path.
-
-        symbol_path: e.g. 'Opamps\\\\opamp', 'res', 'misc\\\\DIAC'
-        search_dirs: additional directories to search (e.g. .asc file's dir).
-                     If None or empty, falls back to the
-                     ``LTSPICE_ASY_SEARCH_PATH`` env var
-                     (os.pathsep-separated list).
-        """
-        # Env-var fallback: read ``LTSPICE_ASY_SEARCH_PATH`` so user-
-        # supplied third-party symbol libraries propagate to every
-        # call site without explicit plumbing.
+    def symbol_text(cls, symbol_path: str, search_dirs=None) -> str:
         if not search_dirs:
-            env = os.environ.get('LTSPICE_ASY_SEARCH_PATH', '')
-            if env:
-                search_dirs = [Path(d) for d in env.split(os.pathsep) if d.strip()]
-
-        cache_key = symbol_path + '|' + str(search_dirs or [])
-        if cache_key in cls._cache:
-            return cls._cache[cache_key]
-
-        # Normalize path separators
-        norm_path = symbol_path.replace('\\', '/')
-
-        # 1. Search in provided directories
-        if search_dirs:
-            for d in search_dirs:
-                d = Path(d)
-                # Try exact path
-                asy_file = d / (norm_path + '.asy')
-                if asy_file.is_file():
-                    result = cls._parse_file(asy_file)
-                    if result:
-                        cls._cache[cache_key] = result
-                        return result
-                # Try just the basename
-                base = norm_path.split('/')[-1]
-                asy_file = d / (base + '.asy')
-                if asy_file.is_file():
-                    result = cls._parse_file(asy_file)
-                    if result:
-                        cls._cache[cache_key] = result
-                        return result
-
-        # 2. Search in lib.zip
-        zf = cls._get_zip()
-        if zf is not None:
-            # Try lib/sym/<path>.asy
-            zip_path = f'lib/sym/{norm_path}.asy'
+            search_dirs = os.environ.get('LTSPICE_ASY_SEARCH_PATH', '').split(os.pathsep)
+        name = symbol_path.replace(chr(92), '/')
+        base = name.rsplit('/', 1)[-1]
+        raw = None
+        for directory in filter(None, search_dirs):
+            for candidate in dict.fromkeys((name, base)):
+                path = Path(directory) / (candidate + '.asy')
+                if path.is_file():
+                    raw = path.read_bytes()
+                    break
+            if raw is not None:
+                break
+        stock = raw is None
+        if stock and name in cls._text_cache:
+            return cls._text_cache[name]
+        if stock:
+            archive = cls._get_zip()
+            if archive is not None:
+                wanted = f'lib/sym/{name}.asy'.casefold()
+                entries = archive.namelist()
+                entry = next((e for e in entries if e.casefold() == wanted), None)
+                if entry is None:
+                    entry = next((e for e in entries if e.startswith('lib/sym/')
+                                  and e.rsplit('/', 1)[-1].casefold() == base.casefold() + '.asy'), None)
+                if entry is not None:
+                    raw = archive.read(entry)
+        raw = raw or b''
+        if raw.startswith((b'\xff\xfe', b'\xfe\xff')):
+            value = raw.decode('utf-16')
+        else:
             try:
-                result = cls._parse_zip_entry(zf, zip_path)
-                if result:
-                    cls._cache[cache_key] = result
-                    return result
-            except KeyError:
-                pass
-            # Try case-insensitive search for the basename
-            base = norm_path.split('/')[-1].lower()
-            for name in zf.namelist():
-                if name.lower().endswith(f'/{base}.asy') and name.startswith('lib/sym/'):
-                    try:
-                        result = cls._parse_zip_entry(zf, name)
-                        if result:
-                            cls._cache[cache_key] = result
-                            return result
-                    except Exception:
-                        pass
+                value = raw.decode('utf-8-sig')
+            except UnicodeDecodeError:
+                value = raw.decode('latin-1')
+        if stock:
+            cls._text_cache[name] = value
+        return value
 
-        cls._cache[cache_key] = None
-        return None
+    _text_cache: Dict[str, str] = {}
 
     @classmethod
-    def _parse_zip_entry(cls, zf: zipfile.ZipFile,
-                          entry_name: str) -> Optional[List[AsyPin]]:
-        """Parse a .asy file from a zip entry, handling encoding."""
-        raw = zf.read(entry_name)
-        # Try encodings in order
-        for enc in ('utf-8', 'utf-16-le', 'utf-16-be', 'ascii', 'latin-1'):
-            try:
-                text = raw.decode(enc)
-                if text.startswith('\ufeff'):
-                    text = text[1:]
-                # Quick sanity check: should contain 'PIN' if valid
-                if 'PIN ' in text:
-                    return cls.parse_asy_text(text)
-                elif 'Version' in text and 'PIN' not in text:
-                    # Valid .asy but no PINs
-                    return None
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-        return None
-
-    @classmethod
-    def _parse_file(cls, path: Path) -> Optional[List[AsyPin]]:
-        """Parse a .asy file from disk."""
-        for enc in ('utf-8', 'utf-16-le', 'ascii', 'latin-1'):
-            try:
-                text = path.read_text(encoding=enc)
-                if text.startswith('\ufeff'):
-                    text = text[1:]
-                return cls.parse_asy_text(text)
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-        return None
+    def find_and_parse(cls, symbol_path: str, search_dirs=None) -> Optional[List[AsyPin]]:
+        text = cls.symbol_text(symbol_path, search_dirs)
+        return cls.parse_asy_text(text) if text else None
 
     @classmethod
     def get_terminal_offsets(cls, symbol_path: str, rotation: str,
@@ -772,76 +709,7 @@ class AsyParser:
     def get_spice_model(cls, symbol_path: str,
                         search_dirs: Optional[List[Path]] = None) -> str:
         """Get SpiceModel name from .asy file (e.g., 'sample' → 'SAMPLEHOLD')."""
-        cache_key = symbol_path + '|model|' + str(search_dirs or [])
-        if cache_key in cls._model_cache:
-            return cls._model_cache[cache_key]
-
-        result = ''
-        norm_path = symbol_path.replace('\\', '/')
-
-        def _extract_model(text: str) -> str:
-            for line in text.split('\n'):
-                line = line.strip()
-                if line.startswith('SYMATTR SpiceModel '):
-                    parts = line.split(' ', 2)
-                    return parts[2] if len(parts) > 2 else ''
-            return ''
-
-        # Search in provided directories
-        if search_dirs:
-            for d in search_dirs:
-                d = Path(d)
-                for candidate in [d / (norm_path + '.asy'),
-                                  d / (norm_path.split('/')[-1] + '.asy')]:
-                    if candidate.is_file():
-                        for enc in ('utf-8', 'utf-16-le', 'latin-1'):
-                            try:
-                                text = candidate.read_text(encoding=enc)
-                                result = _extract_model(text)
-                                if result:
-                                    cls._model_cache[cache_key] = result
-                                    return result
-                            except (UnicodeDecodeError, UnicodeError):
-                                continue
-
-        # Search in lib.zip
-        zf = cls._get_zip()
-        if zf is not None:
-            base = norm_path.split('/')[-1].lower()
-            for zname in zf.namelist():
-                if zname.lower().endswith(f'/{base}.asy') and zname.startswith('lib/sym/'):
-                    try:
-                        raw = zf.read(zname)
-                        for enc in ('utf-8', 'utf-16-le', 'latin-1'):
-                            try:
-                                text = raw.decode(enc)
-                                result = _extract_model(text)
-                                if result:
-                                    cls._model_cache[cache_key] = result
-                                    return result
-                            except (UnicodeDecodeError, UnicodeError):
-                                continue
-                    except KeyError:
-                        pass
-
-        # Search on disk
-        ltspice_sym = Path(os.environ.get('LOCALAPPDATA', '')) / 'LTspice' / 'lib' / 'sym'
-        if ltspice_sym.exists():
-            for candidate in [ltspice_sym / (norm_path + '.asy'),
-                              ltspice_sym / (norm_path.split('/')[-1] + '.asy')]:
-                if candidate.is_file():
-                    for enc in ('utf-8', 'utf-16-le', 'latin-1'):
-                        try:
-                            text = candidate.read_text(encoding=enc)
-                            result = _extract_model(text)
-                            if result:
-                                cls._model_cache[cache_key] = result
-                                return result
-                        except (UnicodeDecodeError, UnicodeError):
-                            continue
-
-        cls._model_cache[cache_key] = result
-        return result
+        return cls.get_symbol_attr(symbol_path, 'SpiceModel', search_dirs)
 
     @classmethod
     def get_symbol_attr(cls, symbol_path: str, attr: str,
@@ -853,90 +721,25 @@ class AsyParser:
         ``Prefix C``, ``TowTom2`` carries ``Prefix X`` + ``Value TowTom2``).
         Returns ``''`` when the attribute or the .asy is not found.
         """
-        cache_key = f'{symbol_path}|attr:{attr}|{search_dirs or []}'
-        if cache_key in cls._attr_cache:
-            return cls._attr_cache[cache_key]
-
-        norm_path = (symbol_path or '').replace('\\', '/')
         needle = f'SYMATTR {attr} '
-
-        def _extract(text: str) -> str:
-            for line in text.split('\n'):
-                line = line.strip()
-                if line.startswith(needle):
-                    return line[len(needle):].strip()
-            return ''
-
-        result = ''
-        # 1. provided dirs
-        if search_dirs and not result:
-            for d in search_dirs:
-                d = Path(d)
-                for cand in [d / (norm_path + '.asy'),
-                             d / (norm_path.split('/')[-1] + '.asy')]:
-                    if cand.is_file():
-                        for enc in ('utf-8', 'utf-16-le', 'latin-1'):
-                            try:
-                                result = _extract(cand.read_text(encoding=enc))
-                                break
-                            except (UnicodeDecodeError, UnicodeError):
-                                continue
-                    if result:
-                        break
-                if result:
-                    break
-        # 2. lib.zip
-        if not result:
-            zf = cls._get_zip()
-            if zf is not None:
-                base = norm_path.split('/')[-1].lower()
-                for zname in zf.namelist():
-                    if (zname.lower().endswith(f'/{base}.asy')
-                            and zname.startswith('lib/sym/')):
-                        try:
-                            raw = zf.read(zname)
-                        except KeyError:
-                            continue
-                        for enc in ('utf-8', 'utf-16-le', 'latin-1'):
-                            try:
-                                result = _extract(raw.decode(enc))
-                                break
-                            except (UnicodeDecodeError, UnicodeError):
-                                continue
-                        if result:
-                            break
-
-        cls._attr_cache[cache_key] = result
-        return result
+        text = cls.symbol_text(symbol_path, search_dirs)
+        return next((line.strip()[len(needle):].strip() for line in text.splitlines()
+                     if line.strip().startswith(needle)), '')
 
     @classmethod
     def get_symbol_rectangles(cls, symbol_path: str,
                               search_dirs: Optional[List[Path]] = None
                               ) -> List[Tuple[int, int, int, int]]:
         """The rectangles the symbol draws, each as left, top, right, bottom."""
-        name = (symbol_path or '').replace('\\', '/').split('/')[-1]
-        texts = []
-        for folder in search_dirs or []:
-            path = Path(folder) / f'{name}.asy'
-            if path.is_file():
-                texts.append(path.read_bytes())
-                break
-        else:
-            zf = cls._get_zip()
-            for entry in zf.namelist() if zf is not None else []:
-                if entry.startswith('lib/sym/') and entry.lower().endswith(f'/{name.lower()}.asy'):
-                    texts.append(zf.read(entry))
-                    break
         out = []
-        for text in texts:
-            for line in text.replace(b'\0', b'').decode('latin-1').splitlines():
-                words = line.split()
-                if len(words) >= 6 and words[0] == 'RECTANGLE':
-                    try:
-                        x0, y0, x1, y1 = (int(w) for w in words[2:6])
-                    except ValueError:
-                        continue
-                    out.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
+        for line in cls.symbol_text(symbol_path, search_dirs).splitlines():
+            words = line.split()
+            if len(words) >= 6 and words[0] == 'RECTANGLE':
+                try:
+                    x0, y0, x1, y1 = (int(w) for w in words[2:6])
+                except ValueError:
+                    continue
+                out.append((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)))
         return out
 
     @staticmethod
@@ -1073,6 +876,8 @@ class AscParser:
                     current_symbol.spice_model = attr_value
                 elif attr_name == 'SpiceLine':
                     current_symbol.spice_line = attr_value
+                elif attr_name == 'SpiceLine2':
+                    current_symbol.spice_line2 = attr_value
 
             elif line.startswith('TEXT '):
                 parts = line.split(' ', 5)
@@ -1105,6 +910,17 @@ class AscParser:
 
     def get_component_terminals(self, sym: AscSymbol) -> Optional[Tuple[Tuple[int,int], ...]]:
         """シンボルの端子座標を計算（4端子、2端子、3端子、5端子、.asy、または推定）"""
+        # .asy ファイルからピン定義を取得 (Improvement A)
+        asy_offsets = AsyParser.get_terminal_offsets(
+            sym.symbol_path or sym.symbol_type,
+            sym.rotation,
+            search_dirs=self.asy_search_dirs if self.asy_search_dirs else None
+        )
+        if asy_offsets is not None:
+            return tuple(
+                (sym.x + off[0], sym.y + off[1]) for off in asy_offsets
+            )
+
         # 4端子素子を先にチェック（E/G/SW/Tは2Tテーブルにも出力端子のみ登録されているため）
         offsets4 = TERMINAL_OFFSETS_4.get(sym.symbol_type, {}).get(sym.rotation)
         if offsets4 is not None:
@@ -1132,17 +948,6 @@ class AscParser:
         if offsets5 is not None:
             return tuple(
                 (sym.x + off[0], sym.y + off[1]) for off in offsets5
-            )
-
-        # .asy ファイルからピン定義を取得 (Improvement A)
-        asy_offsets = AsyParser.get_terminal_offsets(
-            sym.symbol_path or sym.symbol_type,
-            sym.rotation,
-            search_dirs=self.asy_search_dirs if self.asy_search_dirs else None
-        )
-        if asy_offsets is not None:
-            return tuple(
-                (sym.x + off[0], sym.y + off[1]) for off in asy_offsets
             )
 
         # 未知のシンボル → ワイヤ端点から端子位置を推定
@@ -1257,7 +1062,7 @@ class NetlistExtractor:
         for text in self.asc.texts:
             if text.is_directive:
                 # Split on literal \n (which appears as \\n in the parsed text)
-                sub_lines = text.text.split('\\n')
+                sub_lines = re.split(r'\\n(?=(?:[^"]*"[^"]*")*[^"]*$)', text.text)
                 for sub in sub_lines:
                     sub = sub.strip()
                     if sub:
@@ -1268,7 +1073,7 @@ class NetlistExtractor:
             elif text.text.strip().startswith('.'):
                 # Non-directive TEXT that looks like a SPICE directive
                 # (sometimes users forget the ! prefix)
-                sub_lines = text.text.split('\\n')
+                sub_lines = re.split(r'\\n(?=(?:[^"]*"[^"]*")*[^"]*$)', text.text)
                 for sub in sub_lines:
                     sub = sub.strip()
                     if sub and sub.startswith('.'):
@@ -1536,23 +1341,15 @@ class NetlistExtractor:
         if terms is None or len(terms) == 0:
             return None
 
-        prefix = SYMBOL_TO_SPICE.get(sym.symbol_type)
-        # For symbols that are unmapped, or only generically mapped to X
-        # (subcircuit), consult the symbol's own .asy `SYMATTR Prefix` --
-        # the class LTspice itself uses. e.g. `xtal` declares `Prefix C`,
-        # so a crystal netlists as a capacitor (with Rser/Lser/Cpar), not a
-        # generic subcircuit. The .asy is authoritative; a usable letter
-        # overrides a hardcoded X.
-        if prefix is None or prefix == 'X':
-            asy_prefix = AsyParser.get_symbol_attr(
-                sym.symbol_path or sym.symbol_type or '', 'Prefix',
-                self.asc.asy_search_dirs or None,
-            ).upper()
-            if asy_prefix in _SPICE_CLASS_LETTERS:
-                prefix = asy_prefix
-            elif prefix is None:
-                prefix = 'X'
-            # else: keep the hardcoded 'X'
+        path = sym.symbol_path or sym.symbol_type
+
+        def default(attr):
+            return AsyParser.get_symbol_attr(path, attr, self.asc.asy_search_dirs)
+
+        declared_prefix = default('Prefix').upper()
+        prefix = SYMBOL_TO_SPICE.get(sym.symbol_type, 'X')
+        if declared_prefix[:1] in _SPICE_CLASS_LETTERS:
+            prefix = declared_prefix[0]
 
         name = sym.inst_name or f'{prefix}?'
         # Fix prefix mismatch: InstName's first letter disagrees with symbol's
@@ -1595,8 +1392,17 @@ class NetlistExtractor:
             new_name = f'X§{name}'
             self._name_remap[name] = new_name
             name = new_name
-        value = sym.value or ''
-        model = sym.spice_model or value
+        value = sym.value or sym.spice_model or default('Value') or default('SpiceModel')
+        value2 = sym.value2 or default('Value2')
+        if prefix == 'X':
+            spice_model = sym.spice_model or default('SpiceModel')
+            value = sym.spice_model or sym.value or spice_model or default('Value') or sym.symbol_type
+            if spice_model.casefold().endswith(('.lib', '.sub', '.cir', '.mod')):
+                value = value2 if value2 and value2 != '""' else sym.value or default('Value') or sym.symbol_type
+                value2 = ''
+        extra = [value2, sym.spice_line or default('SpiceLine'),
+                 sym.spice_line2 or default('SpiceLine2')]
+        tail = [token for token in (value, *extra) if token and token != '""']
 
         # A-element (digital/special function): 8-slot pin format
         if name and name[0].upper() == 'A':
@@ -1607,113 +1413,28 @@ class NetlistExtractor:
             if asy_pins and terms:
                 # Build 8-slot array, fill connected pins by SpiceOrder
                 slots = ['0'] * 8
-                for pin, term in zip(asy_pins, terms):
-                    idx = pin.spice_order - 1  # SpiceOrder is 1-based
-                    if 0 <= idx < 8:
+                attached = {(flag.x, flag.y) for flag in self.asc.flags}
+                for wire in self.asc.wires:
+                    attached.update(((wire.x1, wire.y1), (wire.x2, wire.y2)))
+                for pin, term in zip((p for p in asy_pins if p.spice_order), terms):
+                    idx = pin.spice_order - 1
+                    if 0 <= idx < 8 and term in attached:
                         slots[idx] = self._get_node_at(term)
                 model_name = (sym.spice_model
                               or AsyParser.get_spice_model(
                                   sym.symbol_path or sym.symbol_type,
                                   self.asc.asy_search_dirs)
                               or sym.symbol_type.upper())
-                params = f' {value}' if value else ''
+                params = ' ' + ' '.join(item for item in (sym.value, *extra) if item and item != '""')
                 return f'{name} {" ".join(slots)} {model_name}{params}'.strip()
 
-        if sym.symbol_type in ('nmos4', 'pmos4'):
-            nodes = ' '.join(self._get_node_at(t) for t in terms)
-            return f'{name} {nodes} {model}'.strip()
-
-        if name.upper().startswith('X') and sym.spice_line:
-            nodes = ' '.join(self._get_node_at(t) for t in terms)
-            sub_model = sym.spice_model or value or sym.symbol_type
-            return f'{name} {nodes} {sub_model} {sym.spice_line}'.strip()
-
-        if len(terms) > 3:
-            nodes = [self._get_node_at(t) for t in terms]
-
-            # E/G/SW/T: 4端子制御ソース → out+ out- ctrl+ ctrl- value
-            if sym.symbol_type in ('e', 'e2', 'g', 'g2', 'sw', 'tline'):
-                return f'{name} {" ".join(nodes)} {value}'.strip()
-
-            # 5端子opamp → U name in+ in- V+ V- out model
-            if sym.symbol_type in SYMBOL_TO_SPICE and SYMBOL_TO_SPICE[sym.symbol_type] == 'U':
-                model = sym.spice_model or sym.symbol_type
-                return f'{name} {" ".join(nodes)} {model}'.strip()
-
-            # 多端子素子（サブサーキット/IC）
-            model = sym.spice_model or sym.symbol_type
-            return f'{name} {" ".join(nodes)} {model}'.strip()
-
-        elif len(terms) == 3:
-            # 3端子素子 (BJT, MOSFET, JFET)
-            node1 = self._get_node_at(terms[0])  # C/D
-            node2 = self._get_node_at(terms[1])  # B/G
-            node3 = self._get_node_at(terms[2])  # E/S
-
-            if sym.symbol_type in ('npn', 'pnp'):
-                # Q C B E model
-                return f'{name} {node1} {node2} {node3} {model}'.strip()
-            elif sym.symbol_type in ('nmos', 'pmos'):
-                # M D G S B model (B=S for simplicity)
-                return f'{name} {node1} {node2} {node3} {node3} {model}'.strip()
-            elif sym.symbol_type in ('njf', 'pjf'):
-                # J D G S model
-                return f'{name} {node1} {node2} {node3} {model}'.strip()
-            elif sym.symbol_type in ('nigbt',):
-                return f'{name} {node1} {node2} {node3} {model}'.strip()
-            else:
-                return f'{name} {node1} {node2} {node3} {value}'.strip()
-
-        elif len(terms) == 1:
-            # 1端子（電源ピン、constant source 等）
-            node1 = self._get_node_at(terms[0])
-            # X-prefixed → 1-pin subcircuit invocation (e.g. PowerSim CONST,
-            # 1-pin constant source). Emit the symbol kind as the subckt name
-            # so the round-trip preserves the component; without this, the
-            # extractor produces a 2-token line like ``X10 N031`` which
-            # NetlistParser drops as too-short.
-            if name and name[0].upper() == 'X':
-                sub_model = sym.spice_model or (value if sym.symbol_type.startswith('sub_') else '') or sym.symbol_type
-                return f'{name} {node1} {sub_model}'.strip()
-            return f'{name} {node1} {value}'.strip()
-
-        elif len(terms) == 2:
-            node1 = self._get_node_at(terms[0])
-            node2 = self._get_node_at(terms[1])
-
-            if sym.symbol_type in ('voltage', 'current', 'battery'):
-                line = f'{name} {node1} {node2} {value}'
-                if sym.value2:
-                    line += f' {sym.value2}'
-                return line.strip()
-            elif sym.symbol_type in ('res', 'cap', 'ind', 'ind2', 'polcap'):
-                line = f'{name} {node1} {node2} {value}'
-                if sym.value2:
-                    line += f' {sym.value2}'
-                if sym.spice_line:
-                    line += f' {sym.spice_line}'
-                return line.strip()
-            elif sym.symbol_type in ('diode', 'schottky', 'zener', 'led',
-                                      'varactor', 'tvs'):
-                return f'{name} {node1} {node2} {model}'.strip()
-            elif sym.symbol_type in ('e', 'e2', 'g', 'g2'):
-                # 制御ソース: 出力端子のみ。制御端子は別途。
-                return f'{name} {node1} {node2} {value}'.strip()
-            elif sym.symbol_type in ('bv', 'bi', 'bi2'):
-                return f'{name} {node1} {node2} {value}'.strip()
-            elif sym.symbol_type in ('sw',):
-                return f'{name} {node1} {node2} {model}'.strip()
-            else:
-                # Unknown 2-terminal symbol: preserve symbol_type as model so
-                # the round-trip back to .asc can emit the right SYMBOL line.
-                # X-prefixed name already signals a subcircuit invocation
-                # (see name-remap above).
-                if name and name[0].upper() == 'X':
-                    sub_model = sym.spice_model or (value if sym.symbol_type.startswith('sub_') else '') or sym.symbol_type
-                    return f'{name} {node1} {node2} {sub_model}'.strip()
-                return f'{name} {node1} {node2} {value}'.strip()
-
-        return None
+        nodes = [self._get_node_at(term) for term in terms]
+        if sym.symbol_type in ('nmos', 'pmos') and len(nodes) == 3:
+            model = value.split(maxsplit=1)[0] if value else ''
+            vdmos = re.compile(rf'^\.model\s+{re.escape(model)}\s+VDMOS\b', re.I)
+            if not any(vdmos.match(text.text.strip()) for text in self.asc.texts if text.is_directive):
+                nodes.append(nodes[-1])
+        return ' '.join([name, *nodes, *tail])
 
 
 # =============================================================================

@@ -26,6 +26,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 Point = Tuple[int, int]
 Box = Tuple[int, int, int, int]
 
+_SPLIT_PENALTY = 1_000_000
+
 GRID = 16
 # Rows keep this much less room between them than columns do.
 ROW_TIGHTER = 32
@@ -929,7 +931,8 @@ class _Router:
         groups: Dict[str, List[Set[Point]]] = {}
         order = sorted(self.nets, key=lambda n: (span(n), n))
         # A net wired whole is at least as long as its pins lie apart.
-        to_come = sum(map(span, order))
+        remaining = {net: min(span(net), _SPLIT_PENALTY) for net in order}
+        to_come = sum(remaining.values())
         split = 0
         for net in order:
             if hopeless is not None and hopeless(
@@ -937,7 +940,7 @@ class _Router:
                 return None
             groups[net] = self._wire(net)
             split += len(groups[net]) - 1
-            to_come -= span(net)
+            to_come -= remaining[net]
         return groups
 
     def rewire(self, groups: Dict[str, List[Set[Point]]]) -> None:
@@ -1267,7 +1270,7 @@ def _draw(parts: Tuple[Part, ...]) -> Optional[Drawing]:
     layout: Optional[Tuple[List[Tuple[int, int]], List[str], int]] = None
 
     def worth(labelled: int, crossings: int, length: int) -> float:
-        return 1e6 * labelled + CROSSING_STEPS * GRID * crossings + length
+        return _SPLIT_PENALTY * labelled + CROSSING_STEPS * GRID * crossings + length
 
     def beaten(labelled: int, crossings: int, length: int) -> bool:
         # Labels and stubs only add to these, so the finished sheet is no better.

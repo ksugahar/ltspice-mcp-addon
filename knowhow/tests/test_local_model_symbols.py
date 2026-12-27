@@ -23,11 +23,12 @@ DRAWN = {
     "nmos": ("M1 a b c c MX L=1u W=10u", ".model MX NMOS(Vto=1)", "nmos", "MX L=1u W=10u"),
     "pmos": ("M1 a b c c MX", ".model MX PMOS(Vto=-1)", "pmos", "MX"),
     "vdmos_three_nodes": ("M1 a b c MX", ".model MX VDMOS(Vto=3)", "nmos", "MX"),
-    "vdmos_p": ("M1 a b c c MX", ".model MX VDMOS(pchan Vto=-3)", "pmos", "MX"),
+    "vdmos_p": ("M1 a b c MX", ".model MX VDMOS(pchan Vto=-3)", "pmos", "MX"),
 }
 
 #: The symbol cannot say what these lines say, so they stay text.
 KEPT_AS_TEXT = {
+    "vdmos_explicit_body": ("M1 a b c c MX", ".model MX VDMOS(pchan Vto=-3)"),
     "substrate_not_ground": ("Q1 a b c sub QX", ".model QX NPN(Bf=100)"),
     "ako": ("D1 a b DX", ".model DX ako:DY D(Is=1e-14)"),
     # LTspice would also load its library, and stop at two definitions.
@@ -73,7 +74,9 @@ def test_a_local_model_device_is_drawn(case: str) -> None:
 @pytest.mark.parametrize("case", KEPT_AS_TEXT)
 def test_a_device_no_symbol_can_say_stays_text(case: str) -> None:
     line, model = KEPT_AS_TEXT[case]
-    assert f"!{line}" in netlist_to_asc(_netlist(line, model))
+    asc = netlist_to_asc(_netlist(line, model))
+    assert f"!{line}" in asc
+    assert line in asc_to_netlist(asc, use_ltspice=False).splitlines()
 
 
 @pytest.mark.parametrize("case", DRAWN)

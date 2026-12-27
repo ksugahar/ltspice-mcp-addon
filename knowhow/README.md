@@ -108,11 +108,14 @@ no longer contains it, and from the author's own earlier MCP server.
 For netlist conversion and circuit lint, set `title_mode="deck"`
 to consume the first line as a SPICE title or `title_mode="fragment"` to
 parse it as circuit text. The default `"guess"` keeps device-shaped first
-lines and circuit lint flags the ambiguity. The CLI exposes the same modes
-with `--title-mode`.
+lines. Circuit lint warns when guess mode accepts a device-shaped first line or
+when a device-shaped first line is discarded as a title. A blank first line counts as the title in
+deck mode. The CLI exposes the same modes with `--title-mode`.
 
 The ASC converter preserves unsupported cards and conditional blocks as
-active SPICE text. Schemdraw conversion raises a `ValueError` naming cards
-that it cannot represent. Topology comparison checks pin-aware connectivity,
-including supported current-controlled devices. Unsupported syntax or a
-search limit yields `equivalent=false` with a reason in `detail`.
+active SPICE text. It reads the generated sheet back with the same symbol
+definitions and falls back to SPICE text for device cards that change.
+Schemdraw conversion raises a `ValueError` naming cards it cannot represent.
+Topology comparison checks ordered pins and supported current-controlled
+devices. Different local subcircuit definitions, unsupported connectivity
+syntax or a search limit yield `equivalent=false` with a reason in `detail`.

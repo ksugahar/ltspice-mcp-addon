@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter, defaultdict
 from time import monotonic
 from typing import Dict, List, Tuple
 
-from .parser.netlist_to_asc import AscGenerator, NetlistParser, ComponentType, Component
+from .parser.netlist_to_asc import AscGenerator, NetlistParser, ComponentType, Component, directive_keyword
 
 # Element classes whose two terminals are electrically interchangeable.
 # A flipped resistor/capacitor/inductor is the same circuit, so we treat
@@ -48,29 +49,36 @@ def _graph(netlist: str):
     parser = NetlistParser().parse_string(netlist)
     models = AscGenerator._local_model_types(parser)
     devices = []
-    unsupported = []
+    unsupported = [line for _, line in parser.unparsed_lines if line[:1].upper() != 'W']
+    if parser.discarded_device_title:
+        unsupported.append('ambiguous title')
+    definitions = []
     for comp in parser.components:
-        kind = comp.raw_line[0].upper() if comp.raw_line else comp.name[0].upper()
+        kind = comp.name[0].upper()
         controller = comp.value.split()[0] if kind in 'FH' and comp.value else ''
-        if (kind in 'EG' and not comp.node_ctrl) or kind == 'B':
-            # Expressions can contain node and device references whose roles
-            # cannot be inferred from the output terminals.
+        payload = ' '.join(comp.raw_line.split()[3:])
+        if ((kind in 'EG' and not comp.node_ctrl) or kind == 'B'
+                or re.search(r'\b[vi]\s*\(', payload, re.I)
+                or (kind in 'RCL' and re.match(r'(?:r|c|l|q|flux)\s*=', payload, re.I))):
             unsupported.append(comp.name)
         pins = component_pins(comp)
         words = comp.raw_line.split()
-        if kind in 'QJ' and len(words) >= 6 and not comp.extra_nodes:
-            candidate = words[5]
-            if candidate.casefold() in models and words[4].casefold() not in models:
-                pins.append(words[4])
-            elif (words[4].casefold() not in models and candidate[0].isalpha()
-                  and candidate.casefold() != 'off' and '=' not in candidate):
-                unsupported.append(comp.name)
-        if kind == 'M' and len(words) == 5:
-            if models.get(words[4].casefold(), '').startswith('vdmos'):
+        if kind in 'QJ' and len(words) >= 6:
+            fifth, sixth = words[4:6]
+            if fifth.casefold() in models or sixth.casefold() == 'off' or '=' in sixth:
                 pins = pins[:3]
-            elif not comp.symbol_hint:
+            elif sixth.casefold() in models:
+                pins = pins[:3] + [fifth]
+            else:
                 unsupported.append(comp.name)
-        devices.append((comp.name, kind, pins, controller,
+        if kind == 'M':
+            if len(words) >= 5 and models.get(words[4].casefold(), '').startswith('vdmos'):
+                pins = pins[:3]
+            elif len(words) < 6 or '=' in words[5] or words[5].casefold() == 'off':
+                unsupported.append(comp.name)
+        # A different model or override may change the wiring inside an X call.
+        role = (kind, tuple(words[1 + len(pins):])) if kind == 'X' else kind
+        devices.append((comp.name, role, pins, controller,
                         comp.comp_type in _SYMMETRIC_TYPES))
     for directive in parser.directives:
         words = directive.text.split()
@@ -80,9 +88,15 @@ def _graph(netlist: str):
         kind = name[0].upper()
         if kind == 'W' and len(words) >= 5:
             devices.append((name, kind, words[1:3], words[3], False))
+        elif kind == 'K' and len(words) >= 4:
+            unsupported.append(name)
         elif kind == 'A' and len(words) >= 10:
             devices.append((name, kind, words[1:9], '', False))
-        elif not name.startswith('.') or name.lower() == '.if':
+        elif directive_keyword(directive.text) == '.subckt':
+            definitions.append(tuple(tuple(line.split()) for line in directive.text.split('\\n')
+                                     if line and not line.startswith('*')))
+        elif (not name.startswith('.') or directive_keyword(directive.text) in {'.if', '.global', '.connect', '.alias'}
+              or directive.scoped):
             unsupported.append(name)
 
     colors = []
@@ -125,7 +139,7 @@ def _graph(netlist: str):
 
     adjacency = [{n: tuple(sorted(roles)) for n, roles in edges.items()}
                  for edges in adjacency]
-    return colors, adjacency, len(devices), pin_count, unsupported
+    return colors, adjacency, len(devices), pin_count, unsupported, definitions
 
 
 def _refine(colors, adjacency, rounds):
@@ -143,17 +157,38 @@ def topology_signature(netlist: str, rounds: int = 8) -> str:
     return _stable_hash(sorted(_refine(colors, adjacency, rounds)))
 
 
+def _component_sizes(adjacency):
+    unseen = set(range(len(adjacency)))
+    sizes = []
+    while unseen:
+        stack = [unseen.pop()]
+        size = 0
+        while stack:
+            at = stack.pop()
+            size += 1
+            neighbors = unseen.intersection(adjacency[at])
+            unseen.difference_update(neighbors)
+            stack.extend(neighbors)
+        sizes.append(size)
+    return sorted(sizes)
+
+
 def topology_equivalent(netlist_a: str, netlist_b: str) -> Tuple[bool, dict]:
     """Decide pin-aware isomorphism within a bounded search."""
     deadline = monotonic() + 2
-    ca, a, na, pa, ua = _graph(netlist_a)
-    cb, b, nb, pb, ub = _graph(netlist_b)
+    ca, a, na, pa, ua, da = _graph(netlist_a)
+    cb, b, nb, pb, ub, db = _graph(netlist_b)
     info = {"components_a": na, "components_b": nb,
             "pin_incidences_a": pa, "pin_incidences_b": pb}
+    if da != db:
+        info["reason"] = "Local subcircuit definitions differ"
+        return False, info
     if ua or ub:
         info["reason"] = "Unsupported topology: " + ", ".join(dict.fromkeys(ua + ub))
         return False, info
     if Counter(ca) != Counter(cb):
+        return False, info
+    if _component_sizes(a) != _component_sizes(b):
         return False, info
     if len(a) >= 850:
         info["reason"] = "Exact comparison exceeded the vertex limit"

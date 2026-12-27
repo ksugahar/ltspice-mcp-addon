@@ -398,51 +398,20 @@ def static_checks(netlist: str) -> List[str]:
         )
 
     # --- 2. Floating nodes (only 1 component touching a non-GND node) ---
-    # Heuristic: collect tokens that look like node names from positions
-    # 1..K of each component line. Identifying which tokens are nodes vs
-    # model names is fragile across SPICE dialects, so use a conservative
-    # rule: any token that another component also names is a node (we
-    # are not trying to be a full parser here).
+    from .parser.netlist_to_asc import NetlistParser
+    from .topology import component_pins
+
+    parsed = NetlistParser().parse_string(netlist)
     node_touches: Counter = Counter()
-    for name, rest in comps:
-        # Number of "node positions" is element-class-dependent:
-        # R/C/L/V/I/D: 2, BJT/MOSFET/JFET: 3 (substrate ignored), X: variable.
-        cls = name[0].upper()
-        if cls in 'RCLVID':
-            ks = rest[:2]
-        elif cls in 'QM':
-            ks = rest[:3] if len(rest) >= 3 else rest
-        elif cls == 'J':
-            ks = rest[:3] if len(rest) >= 3 else rest
-        elif cls == 'X':
-            # subckt: last bare token before key=value params is model name
-            ks, _subckt = _split_x_nodes_and_subckt(rest)
-        elif cls == 'U':
-            # opamp: 3-pin (no model) or 5-pin (last token is model)
-            if len(rest) == 3:
-                ks = rest
-            elif len(rest) >= 5:
-                ks = rest[:-1]
-            else:
-                ks = rest
-        elif cls == 'S':
-            # Voltage-controlled switch:
-            #   Sname n+ n- ctrl+ ctrl- model
-            # The model token is not a node. Treat all four terminals as
-            # node positions so the control node is not falsely reported as
-            # floating when it is driven by a voltage source.
-            ks = rest[:4] if len(rest) >= 4 else rest[:2]
-        elif cls in 'EGT':
-            # E/G: out+ out- ctrl+ ctrl- value.  T: A+ A- B+ B- params.
-            ks = rest[:4] if len(rest) >= 4 else rest[:2]
-        elif cls == 'B':
-            # Behavioral source has two electrical pins; V(node) references
-            # in the expression are also intentional signal dependencies.
-            ks = rest[:2] + _behavioral_referenced_nodes(rest)
-        else:
-            ks = rest[:2]  # conservative
-        for tok in ks:
-            node_touches[tok] += 1
+    for comp in parsed.components:
+        pins = component_pins(comp)
+        pins += _behavioral_referenced_nodes(comp.raw_line.split()[1:])
+        node_touches.update({pin.casefold() for pin in pins})
+    for directive in parsed.directives:
+        words = directive.text.split()
+        if words and words[0][0].upper() in 'AW':
+            count = 8 if words[0][0].upper() == 'A' else 2
+            node_touches.update({pin.casefold() for pin in words[1:count + 1]})
     floating = [
         n for n, k in node_touches.items()
         if k == 1 and n != '0' and n.lower() != 'gnd'
@@ -728,17 +697,16 @@ def check_text(src_text: str, src_fmt: str,
     elif src_fmt == 'cir':
         if title_mode not in ('deck', 'fragment', 'guess'):
             raise ValueError('title_mode must be deck, fragment or guess')
+        from .parser.netlist_to_asc import NetlistToAsc, NetlistParser
+        np_parser = NetlistParser(title_mode).parse_string(src_text)
         if title_mode == 'deck':
-            src_text = '*\n' + '\n'.join(src_text.strip().splitlines()[1:])
+            src_text = '*\n' + '\n'.join(src_text.splitlines()[1:])
         elif title_mode == 'fragment':
             src_text = '*\n' + src_text
         n1 = _count_components(src_text)
         info.append(f'netlist: {n1} components')
-        from .parser.netlist_to_asc import NetlistToAsc, NetlistParser
-        # B4: surface unparsed lines from NetlistParser (silent drops
-        # are the #1 cause of bug reports that we cannot reproduce).
-        np_parser = NetlistParser()
-        np_parser.parse_string(src_text)
+        if np_parser.discarded_device_title:
+            warn.append('First line discarded as a title but resembles a device card. Set title_mode to fragment to keep it.')
         if np_parser.ambiguous_title:
             warn.append('Ambiguous first line kept as a device card. Set title_mode to deck or fragment.')
         for lno, line in np_parser.unparsed_lines:

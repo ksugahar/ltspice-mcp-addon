@@ -67,6 +67,7 @@ class SpiceDirective:
     """SPICEディレクティブ（.tran, .ac, .param 等）"""
     text: str
     line_index: int = 0
+    scoped: bool = False
 
 
 def _looks_like_pure_node_token(tok: str) -> bool:
@@ -150,11 +151,18 @@ def _is_title(lines: List[str]) -> bool:
     if kind == 'K':
         return fields < 4 or not _VALUE.match(line[-1])
     minimum = {'F': 5, 'H': 5, 'J': 5, 'M': 5, 'O': 6, 'Q': 5,
-               'S': 6, 'T': 6, 'X': 4}.get(kind)
+               'S': 6, 'T': 6, 'X': 3}.get(kind)
     if minimum is None:
         return True
     instance_like = any(c.isdigit() for c in name)
+    if kind == 'X' and fields == 3 and '-' in name and not instance_like:
+        return True
     return fields < minimum and not (instance_like and fields >= 3)
+
+
+def directive_keyword(line: str) -> str:
+    words = re.split(r'[\s(]+', line.strip(), maxsplit=1)
+    return words[0].casefold()
 
 
 def without_title(netlist: str) -> str:
@@ -214,7 +222,10 @@ class NetlistParser:
 
     def parse_string(self, text: str) -> 'NetlistParser':
         """文字列からネットリストをパース"""
-        lines = text.strip().split('\n')
+        lines = text.splitlines()
+        if self.title_mode != 'deck':
+            while lines and not lines[0].strip():
+                lines.pop(0)
         return self.parse_lines(lines)
 
     @staticmethod
@@ -255,29 +266,43 @@ class NetlistParser:
         block_start = 0
         closing: List[str] = []
         self.ambiguous_title = False
+        self.discarded_device_title = False
+        self.unrepresentable_path = False
+        scopes = {'.subckt': '.ends', '.if': '.endif'}
+        for line in lines:
+            key = directive_keyword(line)
+            if key.startswith('.end') and key != '.ends' and len(key) > 4:
+                scopes.setdefault('.' + key[4:], key)
         for i, line in enumerate(lines):
             line = line.strip()
-            if not line:
-                continue
             if i == 0:
                 if self.title_mode == 'deck' or (
                     self.title_mode == 'guess' and _is_title(lines)
                 ):
                     self.title = line
+                    words = line.split()
+                    self.discarded_device_title = (
+                        len(words) >= 3
+                        and words[0][0].upper() in self.TYPE_MAP.keys() | set(self.TEXT_ELEMENTS + 'A')
+                    )
                     continue
                 self.ambiguous_title = (
-                    self.title_mode == 'guess' and line[0] not in '.*+;'
+                    self.title_mode == 'guess' and line and line[0] not in '.*+;'
                 )
 
             if not line.startswith('*'):
                 line = _without_comment(line).strip()
             if not line:
                 continue
-            keyword = line.split(maxsplit=1)[0].lower()
-            if keyword in ('.subckt', '.if'):
+            keyword = directive_keyword(line)
+            if keyword in {'.inc', '.include', '.lib'}:
+                fields = line.split(maxsplit=2)
+                if len(fields) > 1 and not fields[1].startswith('"') and chr(92) + 'n' in fields[1]:
+                    self.unrepresentable_path = True
+            if keyword in scopes:
                 if not closing:
                     block_start = i
-                closing.append('.ends' if keyword == '.subckt' else '.endif')
+                closing.append(scopes[keyword])
                 block.append(line)
                 pending_symbol_hint = ''
                 continue
@@ -286,7 +311,7 @@ class NetlistParser:
                 if keyword == closing[-1]:
                     closing.pop()
                     if not closing:
-                        self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start))
+                        self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start, scoped=True))
                         block.clear()
                 continue
 
@@ -367,7 +392,7 @@ class NetlistParser:
 
         self._normalize_nodes()
         if block:
-            self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start))
+            self.directives.append(SpiceDirective(text='\\n'.join(block), line_index=block_start, scoped=True))
             self.unparsed_lines.append((len(lines), f'unterminated block: {block[0]}'))
         return self
 
@@ -461,33 +486,14 @@ class NetlistParser:
             # very last token as the subckt name, mis-reading every
             # parameter as a node (inflating pin count and topology).
             body = parts[1:]
-            pidx = next((i for i, t in enumerate(body) if '=' in t), len(body))
-            pre = body[:pidx]          # nodes + subckt name (no params)
-            if pidx == len(body):
-                # No inline params — original semantics.
-                if len(pre) >= 3:      # >=2 nodes + subckt name
-                    node_pos = pre[0]
-                    node_neg = pre[1]
-                    extra_nodes = pre[2:-1]
-                    value = pre[-1]
-                elif len(pre) == 2:    # X1 N1 N2 (2 nodes, no model)
-                    node_pos = pre[0]
-                    node_neg = pre[1]
-                    value = ''
-                else:
-                    return None
-            else:
-                # Inline params present — subckt name = last bare token.
-                if len(pre) >= 2:      # >=1 node + subckt name
-                    nodes = pre[:-1]
-                    node_pos = nodes[0]
-                    # Leave node_neg empty for a 1-pin subckt rather than
-                    # fabricating a phantom ground ('0') connection.
-                    node_neg = nodes[1] if len(nodes) >= 2 else ''
-                    extra_nodes = nodes[2:]
-                    value = pre[-1]    # subckt name (params dropped)
-                else:
-                    return None
+            assignment = re.search(r'(?<!\S)(?:params:\s*|\w+\s*=)', ' '.join(body), re.I)
+            bare = (' '.join(body)[:assignment.start()].split() if assignment else body)
+            if len(bare) < 2:
+                return None
+            nodes, value = bare[:-1], bare[-1]
+            node_pos = nodes[0]
+            node_neg = nodes[1] if len(nodes) > 1 else ''
+            extra_nodes = nodes[2:]
         elif comp_type in (ComponentType.VCVS, ComponentType.VCCS):
             # E/G: 4端子 (out+ out- ctrl+ ctrl- gain/Laplace)
             node_pos = parts[1]
@@ -1394,6 +1400,64 @@ class AscGenerator:
     def generate(self, layouter: CircuitLayouter, parser: NetlistParser,
                  sheet_width: int = 0, sheet_height: int = 0) -> str:
         """ASCファイル内容を生成"""
+        if parser.unrepresentable_path:
+            raise ValueError('Unquoted library path contains the ASC newline escape')
+        import tempfile
+        from pathlib import Path
+        from .asc_parser import AscParser, NetlistExtractor
+        from ..topology import component_pins
+
+        expected = [(c.raw_line, len(component_pins(c)), id(c)) for c in parser.components if c.raw_line]
+        pin_counts = {'A': 8, 'W': 2}
+        expected += [(d.text, pin_counts.get(d.text[0].upper(), 0), id(d))
+                     for d in parser.directives if d.text[:1].isalpha()]
+        raw_ids = set()
+
+        def tokens(card, pins):
+            words = re.findall(r'"[^"]*"|[^\s"]+', card)
+            return (words[0], tuple(w.casefold() for w in words[1:pins + 1]),
+                    tuple(words[pins + 1:]))
+
+        for attempt in range(3):
+            if self.own_symbols is not None:
+                self.own_symbols.clear()
+            asc = self._generate(layouter, parser, sheet_width, sheet_height, raw_ids)
+            dirs = self.asy_search_dirs
+            if self.own_symbols:
+                with tempfile.TemporaryDirectory() as folder:
+                    for name, body in self.own_symbols.items():
+                        (Path(folder) / name).write_text(body, encoding='utf-8', newline='\n')
+                    parsed = AscParser(asy_search_dirs=[Path(folder), *dirs]).parse_string(asc)
+                    extracted = NetlistExtractor(parsed).extract()
+            else:
+                parsed = AscParser(asy_search_dirs=dirs).parse_string(asc)
+                extracted = NetlistExtractor(parsed).extract()
+            recovered = NetlistParser('fragment').parse_string(extracted)
+            cards = {}
+            top_cards = [c.raw_line for c in recovered.components]
+            top_cards += [d.text for d in recovered.directives if d.text[:1].isalpha()]
+            for line in top_cards:
+                cards.setdefault(line.split()[0], []).append(line)
+            failed = set()
+            for card, pins, ident in expected:
+                candidates = cards.get(card.split()[0], [])
+                match = next((line for line in candidates if tokens(card, pins) == tokens(line, pins)), None)
+                if match is None:
+                    failed.add(ident)
+                else:
+                    candidates.remove(match)
+            scoped_input = [d.text for d in parser.directives if d.scoped]
+            recovered_directives = {d.text for d in recovered.directives}
+            if any(block not in recovered_directives for block in scoped_input):
+                raise ValueError('ASC readback changed a scoped SPICE directive')
+            if not failed:
+                return asc
+            if attempt == 1:
+                failed.update(ident for _, _, ident in expected)
+            raw_ids.update(failed)
+        raise ValueError('ASC readback changed a device card even after text fallback')
+
+    def _generate(self, layouter, parser, sheet_width, sheet_height, raw_ids):
         self.lines = []
 
         placed = layouter.placed_components
@@ -1407,9 +1471,11 @@ class AscGenerator:
         self._raw_directive_component_ids = {
             id(pc.component)
             for pc in placed
-            if self._should_emit_as_raw_directive(pc, model_types, parser.directives)
+            if id(pc.component) in raw_ids
+            or self._should_emit_as_raw_directive(pc, model_types, parser.directives)
         }
 
+        self._forced_text = raw_ids
         drawn_sheet = self._readable_sheet(placed, parser)
         if drawn_sheet is None and (self._own_subcircuits or self._bodies):
             # The other layout does not place these.
@@ -1532,6 +1598,8 @@ class AscGenerator:
         if not sym_name or not pins:
             return None
         from .asc_parser import AsyParser as _AsyParser  # noqa: E402
+        if _AsyParser.get_symbol_attr(sym_name, 'Prefix', self.asy_search_dirs or None).upper() != 'X':
+            return None
         # A gap in the pin numbers is a pin only the netlist has.
         orders = [pin.spice_order for pin in _AsyParser.find_and_parse(
             sym_name, self.asy_search_dirs or None) or []]
@@ -1847,7 +1915,7 @@ class AscGenerator:
         drawn = [pc for pc in placed if not self._is_raw_directive_component(pc.component)]
         devices, gates = [], set()
         for d in parser.directives:
-            device = self._a_device(d.text) if d.text[:1].upper() == 'A' else None
+            device = self._a_device(d.text) if d.text[:1].upper() == 'A' and id(d) not in self._forced_text else None
             if device is not None:
                 devices.append(device)
                 gates.add(id(d))
@@ -2098,6 +2166,8 @@ class AscGenerator:
             sym_name = comp.symbol_hint
         elif comp.comp_type == ComponentType.TLINE and comp.name[:1].upper() == 'O':
             sym_name = 'ltline'
+        elif comp.comp_type == ComponentType.BEHAVIORAL and re.match(r'I\s*=', comp.value, re.I):
+            sym_name = 'bi'
 
         # PNP/PMOS/PJF 判定: モデル名に "pnp"/"pmos"/"pjf" が含まれるか、
         # または名前のプレフィックスから推定
@@ -2167,7 +2237,7 @@ class AscGenerator:
             if found is not None:
                 # The symbol's own parameters differ from the subcircuit's, so
                 # every one of its lines is replaced. "" empties a line.
-                for attr, text in (('Value2', found[1]), ('SpiceLine', ''), ('SpiceLine2', '')):
+                for attr, text in (('SpiceModel', comp.value), ('Value2', found[1]), ('SpiceLine', ''), ('SpiceLine2', '')):
                     self.lines.append(f'SYMATTR {attr} {text or chr(34) * 2}')
                 return
             # A library symbol's SpiceModel names the file of its model. Over
@@ -2185,7 +2255,9 @@ class AscGenerator:
                     self.lines.append(f'SYMATTR SpiceModel {comp.value}')
         elif drawn is not None:
             self.lines.append(f'SYMATTR Value {drawn[1]}')
-        elif comp.value:
+        elif not comp.value:
+            self.lines.append('SYMATTR Value ""')
+        else:
             value, value2 = self._split_value_ac(comp)
             if value:
                 self.lines.append(f'SYMATTR Value {value}')

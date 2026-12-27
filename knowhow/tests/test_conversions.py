@@ -332,6 +332,7 @@ FLAG 64 96 0
 FLAG 64 -48 VCC
 SYMBOL npn 32 0 R0
 SYMATTR InstName Q1
+SYMATTR Value ""
 TEXT 0 200 Left 2 !.op
 """
     parser = AscParser()
