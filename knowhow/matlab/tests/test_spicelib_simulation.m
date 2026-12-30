@@ -18,7 +18,7 @@ end
 function teardownOnce(t), path(t.TestData.OldPath); end
 
 function setup(t)
-root = "C:/temp"; if ~isfolder(root), mkdir(root); end
+root = "C:/temp"; [~, ~] = mkdir(root);
 t.TestData.Work = string(tempname(root));
 mkdir(t.TestData.Work);
 end
@@ -214,4 +214,45 @@ simulator = ltspice.LTspice.createFrom(exe);
 verifyEqual(t, simulator.process_name, ltspice.LTspice.process_name());
 runner = ltspice.SimRunner(Simulator=simulator);
 verifyEqual(t, runner.Executable, exe);
+end
+
+function testRunBesideTheSourceKeepsOtherFiles(t)
+assumeTrue(t, ltspice.LTspice.isAvailable());
+netlist = localRc(t, "rc.cir", "1k"); mine = localRc(t, "rc_1.cir", "7k");
+before = {fileread(netlist), fileread(mine)};
+runner = ltspice.SimRunner();
+[raw, log] = runner.run_now(netlist);
+verifyTrue(t, isfile(raw)); verifyTrue(t, isfile(log));
+verifyTrue(t, endsWith(raw, "rc_2.raw")); verifyEqual(t, runner.runno, 2);
+runner.run_now(netlist, RunFilename="rc.cir");
+verifyEqual(t, runner.okSim, 2);
+runner.cleanupFiles();
+verifyEqual(t, {fileread(netlist), fileread(mine)}, before);
+verifyEqual(t, sort(string({dir(fullfile(t.TestData.Work, "*.*")).name})), sort([".", "..", "rc.cir", "rc_1.cir"]));
+end
+
+function testChangedIncludeIsStagedAgain(t)
+assumeTrue(t, ltspice.LTspice.isAvailable());
+netlist = fullfile(t.TestData.Work, "top.cir"); part = fullfile(t.TestData.Work, "part.inc");
+writelines(["* top", "V1 in 0 1", "R1 in out 1k", ".include part.inc", ".tran 1m", ".end"], netlist);
+runner = ltspice.SimRunner(OutputFolder=fullfile(t.TestData.Work, "out"));
+writelines("R2 out 0 1k", part); a = runner.run(netlist);
+writelines("R2 out 0 3k", part); b = runner.run(netlist);
+verifyTrue(t, runner.waitCompletion(120));
+last = @(task) double(subsref(ltspice.RawRead(task.raw_file).getWave("V(out)", 0), substruct('()', {1})));
+verifyEqual(t, [last(a) last(b)], [0.5 0.75], AbsTol=1e-6);
+end
+
+function testMissingOutputIsAFailure(t)
+% A program that ends with 0 and writes nothing; the outputs are an earlier run's.
+assumeTrue(t, ispc);
+netlist = localRc(t, "rc.cir", "1k"); out = fullfile(t.TestData.Work, "out"); mkdir(out);
+writelines("old", fullfile(out, "rc_1.raw")); writelines("old", fullfile(out, "rc_1.log"));
+program = fullfile(t.TestData.Work, "quiet.cmd"); writelines("@exit /b 0", program);
+runner = ltspice.SimRunner(OutputFolder=out, Executable=program);
+task = runner.run(netlist);
+verifyFalse(t, runner.waitCompletion(60));
+verifyEqual(t, [runner.okSim runner.failSim], [0 1]);
+verifyEqual(t, task.Status, "failed");
+verifyEqual(t, [task.raw_file task.log_file], ["" ""]);
 end

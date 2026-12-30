@@ -145,7 +145,7 @@ for k = 1:numel(values)
     verifyEqual(t, e.get_component_value("R9"), expected(k));
 end
 texts = ["2.2k","1Meg","10u","3.3n","47","1.5e3","4.7kOhm","100mil"];
-numbers = [2200,1e6,1e-5,3.3e-9,47,1500,4700,0.1];
+numbers = [2200,1e6,1e-5,3.3e-9,47,1500,4700,2.54e-3]; % mil as LTspice reads it; spicelib gives 0.1
 for k = 1:numel(texts)
     e.set_component_value("R9", texts(k));
     verifyEqual(t, e.get_component_floatvalue("R9"), numbers(k), RelTol=1e-12);

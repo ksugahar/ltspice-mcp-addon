@@ -242,3 +242,25 @@ end
 end
 
 function v = lastOf(x), v = x(end); end
+
+function testDifferentAxesAreNotMerged(t)
+folder = string(tempname("C:/temp")); mkdir(folder); c = onCleanup(@() rmdir(folder, 's'));
+axes = {[0 1 2 3], [0 1 2.5 3], [0 1 2 3]}; files = folder + "/" + ["a" "b" "c"] + ".raw";
+for k = 1:3
+    w = ltspice.RawWrite(); w.addTrace(ltspice.Trace("time", axes{k})); w.addTrace(ltspice.Trace("V(x)", axes{k})); w.save(files(k));
+end
+w = ltspice.RawWrite(); w.addTracesFromRaw(ltspice.RawRead(files(1)), "V(x)");
+b = ltspice.RawRead(files(2));
+verifyError(t, @() w.addTracesFromRaw(b, "V(x)", AddTag="b"), "ltspice:RawAxisMismatch");
+w.addTracesFromRaw(ltspice.RawRead(files(3)), "V(x)", AddTag="c");
+w.addTracesFromRaw(b, "V(x)", AddTag="b", ForceAxisAlignment=true);
+verifyEqual(t, w.getTrace("V(x_b)").Data, w.getTrace(0).Data, AbsTol=1e-6);
+end
+
+function testComplexTraceNeedsAComplexFile(t)
+w = ltspice.RawWrite(); w.addTrace(ltspice.Trace("time", [0 1]));
+verifyError(t, @() w.addTrace(ltspice.Trace("V(x)", [1+2i 3])), "ltspice:RawTypeMismatch");
+w = ltspice.RawWrite(); w.addTrace(ltspice.Trace("frequency", [1 2], "frequency", "complex"));
+w.addTrace(ltspice.Trace("V(x)", [1+2i 3]));
+verifyEqual(t, numel(w.Traces), 2);
+end

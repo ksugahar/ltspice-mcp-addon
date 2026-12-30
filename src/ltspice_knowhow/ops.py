@@ -71,11 +71,12 @@ def circuit_check_circuit(text: str, fmt: str = "cir", asy_search_dirs: list[str
     return {"ok": not warnings, "format": _format(fmt), "info": list(info), "warnings": list(warnings)}
 
 
-def circuit_info_circuit(text: str, fmt: str = "cir", asy_search_dirs: list[str] | None = None) -> dict[str, Any]:
+def circuit_info_circuit(text: str, fmt: str = "cir", asy_search_dirs: list[str] | None = None,
+                         title_mode: str = "guess") -> dict[str, Any]:
     """Summarize .asc, .cir or Schemdraw text: components, nodes and directives."""
     from .cli import info_text
 
-    return info_text(text, _format(fmt), asy_search_dirs=asy_search_dirs)
+    return info_text(text, _format(fmt), asy_search_dirs=asy_search_dirs, title_mode=title_mode)
 
 
 def circuit_compare_topology(netlist_a: str, netlist_b: str) -> dict[str, Any]:

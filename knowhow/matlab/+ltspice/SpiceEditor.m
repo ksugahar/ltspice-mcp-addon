@@ -784,7 +784,4 @@ else
     text=string(native2unicode(bytes,char(encoding)));
 end
 end
-function value=localEngineeringNumber(text)
-s=lower(char(strtrim(text))); tokens=regexp(s,'^([-+]?[0-9]*\.?[0-9]+(?:e[-+]?[0-9]+)?)(meg|mil|[tgkmunpf]?)','tokens','once');if isempty(tokens),value=NaN;return,end
-value=str2double(tokens{1}); factors=struct('t',1e12,'g',1e9,'meg',1e6,'k',1e3,'m',1e-3,'mil',25.4e-6,'u',1e-6,'n',1e-9,'p',1e-12,'f',1e-15);suffix=tokens{2};if ~isempty(suffix),value=value*factors.(suffix);end
-end
+function value=localEngineeringNumber(text), value=ltspice.internal.engineeringNumber(text); end

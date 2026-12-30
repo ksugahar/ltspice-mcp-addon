@@ -4,8 +4,10 @@ classdef RunTask < handle
     %   waiting; isAlive() polls it and, once LTspice has exited, records
     %   retcode, raw_file and log_file and calls the callback. run() is the
     %   synchronous form. As in spicelib, a failed run renames its .log to
-    %   .fail, and retcode is -1 before the run, -2 for an exception or a
-    %   timeout, otherwise the LTspice exit code.
+    %   .fail, and retcode is -1 before the run, -2 for an exception, a
+    %   timeout or a missing RAW or log file, otherwise the LTspice exit code.
+    %   RAW and log files an earlier run left under the same name are deleted
+    %   before the start, so they are never returned as this run's.
     properties (SetAccess=private)
         runno (1,1) double = 0
         netlist_file (1,1) string = ""
@@ -67,6 +69,11 @@ classdef RunTask < handle
             try
                 exe=obj.Executable; if strlength(exe)==0, exe=ltspice.LTspice.spice_exe(); end
                 if strlength(exe)==0||~isfile(exe), error("ltspice:ExecutableNotFound","Simulator executable not found."); end
+                [folder,stem]=fileparts(obj.netlist_file);
+                for old=fullfile(folder,stem+[ltspice.LTspice.raw_extension,".log",".fail"])
+                    if isfile(old), delete(old); end
+                    if isfile(old), error("ltspice:StaleOutput","Cannot delete the output of an earlier run: %s",old); end
+                end
                 obj.Process=ltspice.internal.LTspiceProcess.start(exe,obj.netlist_file,Switches=obj.Switches,ExeLog=obj.ExeLog);
             catch e
                 obj.exception_text=string(e.identifier)+": "+string(e.message); obj.retcode=-2; obj.finish();
@@ -148,6 +155,9 @@ classdef RunTask < handle
                     obj.printInfo(@obj.log,sprintf("Simulation Successful. Time elapsed: %.3f s",obj.stop_time-obj.start_time));
                 else
                     obj.printInfo(@obj.log,"Simulation Raw file or Log file were not found"); someError=true;
+                    obj.retcode=-2; obj.exception_text="ltspice:MissingOutput: LTspice ended without an error but left no RAW or log file.";
+                    if ~isfile(obj.raw_file), obj.raw_file=""; end
+                    if ~isfile(obj.log_file), obj.log_file=""; end
                 end
             else
                 someError=true;

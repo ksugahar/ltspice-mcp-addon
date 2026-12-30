@@ -577,3 +577,43 @@ def test_info_text_counts_by_class():
     out = info_text(netlist, "cir")
     assert out["component_count"] == 4
     assert out["component_types"] == {"V": 1, "R": 2, "C": 1}
+
+
+@pytest.mark.parametrize("args", [[], ["-o", "out"]])
+def test_convert_never_overwrites_an_input_or_another_output(tmp_path, args):
+    """pair.cir + pair.asc wrote over each other; a.cir + a.net shared a.asc."""
+    deck = "* t\nV1 in 0 1\nR1 in 0 1k\n.end\n"
+    sheet = RC_ASC.read_bytes()
+    files = {"pair.cir": deck.encode(), "pair.asc": sheet, "a.cir": deck.encode(), "a.net": deck.encode()}
+    for name, raw in files.items():
+        (tmp_path / name).write_bytes(raw)
+    args = [str(tmp_path / a) if a == "out" else a for a in args]
+    if not args:
+        r = run_cli(str(tmp_path / "pair.cir"), str(tmp_path / "pair.asc"))
+        assert r.returncode == 1 and "would overwrite the input" in r.stderr
+    r = run_cli(str(tmp_path / "a.cir"), str(tmp_path / "a.net"), *args)
+    assert r.returncode == 1 and "is also the output of" in r.stderr
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()} == files
+
+
+def test_convert_does_not_write_over_its_own_source(tmp_path):
+    deck = tmp_path / "a.cir"
+    deck.write_text("* t\nR1 in 0 1k\n.end\n")
+    before = deck.read_bytes()
+    r = run_cli(str(deck), "--to", "asc", "-o", str(deck))
+    assert r.returncode == 1 and deck.read_bytes() == before
+
+
+def test_info_leaves_out_the_title(tmp_path):
+    from ltspice_knowhow.cli import info_text
+    deck = "RC low pass filter\nV1 in 0 1\nR1 in\n+ out 1k ; .subckt\n.end\nC9 a b 1\n"
+    out = info_text(deck, "cir")
+    assert out["component_types"] == {"V": 1, "R": 1} and out["subckt_blocks"] == 0
+    deck = "R9 a b 1k\nV1 in 0 1\n.end\n"
+    assert info_text(deck, "cir")["component_count"] == 2
+    assert info_text(deck, "cir", title_mode="deck")["component_types"] == {"V": 1}
+    assert info_text("R9 low pass\n.end\n", "cir", title_mode="fragment")["component_count"] == 1
+    path = tmp_path / "a.cir"
+    path.write_text(deck)
+    r = run_cli("--info", "--json", "--title-mode", "deck", str(path))
+    assert json.loads(r.stdout)[0]["component_types"] == {"V": 1}

@@ -64,7 +64,7 @@ for that sample from the state the previous sample left, and outputs the
 traces at the end of the sample. The input feeds the output directly, so a
 feedback loop needs a Unit Delay. Between samples only node voltages and
 inductor currents are handed over (`ltspice.extractTransientState`; it
-refuses a subcircuit whose internal state was not saved). The handover
+refuses a run that did not save every inductor current and capacitor node). The handover
 error grew by about 2.4e-4 (relative) per handover in the recorded RLC study
 (`matlab/validation`). Each run writes a log beside its folder; the last
 three step folders are kept while it runs, removed when it ends well and

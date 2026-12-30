@@ -94,10 +94,8 @@ def build_server(sandbox: Sandbox | None = None) -> MCPServer:
             raise ValueError("give exactly one of netlist (the text) or path (a file)")
         if path is not None:
             file = sandbox.resolve(path)
-            text = await anyio.to_thread.run_sync(
-                lambda: file.read_text(encoding="utf-8", errors="replace")
-            )
-            return {"path": str(file), **check_ssc.check_ssc_text(text)}
+            report = await anyio.to_thread.run_sync(check_ssc.check_ssc_file, file)
+            return {"path": str(file), **report}
         return await anyio.to_thread.run_sync(check_ssc.check_ssc_text, netlist)
 
     return server

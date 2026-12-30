@@ -189,10 +189,39 @@ def _resolve_output_path(input_path: Path, output: Optional[str],
     return input_path.with_suffix('.' + tgt_fmt), tgt_fmt
 
 
+def _overwrites(inputs: List[Path], args) -> List[str]:
+    """Why the outputs of ``inputs`` would destroy an input or each other."""
+    def key(path: Path) -> str:
+        return os.path.normcase(os.path.realpath(path))
+
+    sources = {key(p): p for p in inputs}
+    written: dict = {}
+    problems = []
+    for inp in dict((key(p), p) for p in inputs).values():
+        src_fmt = detect_format(inp)
+        if src_fmt is None or not inp.is_file():
+            continue
+        out_path, tgt_fmt = _resolve_output_path(inp, args.output, args.to, len(inputs) > 1)
+        target = key(out_path)
+        if target in sources and not (target == key(inp) and src_fmt == tgt_fmt):
+            problems.append(f'{inp}: the output would overwrite the input {sources[target]}')
+        elif target in written:
+            problems.append(f'{inp}: the output {out_path} is also the output of {written[target]}')
+        written.setdefault(target, inp)
+    return problems
+
+
 def cmd_convert(args) -> int:
     inputs = [Path(p) for p in args.inputs]
     multi = len(inputs) > 1
     errors = 0
+    problems = _overwrites(inputs, args)
+    if problems:
+        for problem in problems:
+            print(f'error: {problem}', file=sys.stderr)
+        print('error: nothing was converted; use another -o folder or convert the files one by one',
+              file=sys.stderr)
+        return 1
     for inp in inputs:
         try:
             if not inp.is_file():
@@ -260,14 +289,29 @@ def _warn_unparsed_lines(inp: Path, src_text: str, src_fmt: str, args) -> None:
 # Mode: check (lint)
 # =============================================================================
 
-def _count_components(netlist: str) -> int:
+def _netlist_cards(netlist: str, title_mode: str = 'guess') -> List[str]:
+    """The element and directive lines of ``netlist`` up to ``.end``, without its title."""
     from .parser.netlist_to_asc import without_title
-    n = 0
-    for line in without_title(netlist).split('\n'):
+    if title_mode not in ('deck', 'fragment', 'guess'):
+        raise ValueError('title_mode must be deck, fragment or guess')
+    if title_mode == 'deck':
+        lines = netlist.splitlines()[1:]
+    elif title_mode == 'fragment':
+        lines = netlist.splitlines()
+    else:
+        lines = without_title(netlist).splitlines()
+    cards = []
+    for line in lines:
         s = line.strip()
-        if s and s[0].isalpha() and not s.startswith('*') and not s.startswith('.'):
-            n += 1
-    return n
+        if s.split(';')[0].strip().lower() == '.end':
+            break
+        if s and (s[0].isalpha() or s[0] == '.'):
+            cards.append(s)
+    return cards
+
+
+def _count_components(netlist: str) -> int:
+    return sum(card[0] != '.' for card in _netlist_cards(netlist))
 
 
 def _append_topology_warning(nl_before: str, nl_after: str,
@@ -804,13 +848,16 @@ def cmd_check(args) -> int:
 # =============================================================================
 
 def info_text(src_text: str, src_fmt: str,
-              asy_search_dirs: Optional[List[str]] = None) -> dict:
+              asy_search_dirs: Optional[List[str]] = None,
+              title_mode: str = 'guess') -> dict:
     """Run --info logic on in-memory text. Used by both the CLI and MCP.
 
     Args:
         src_text: file content as text
         src_fmt: ``'asc'``, ``'cir'``, or ``'py'``
         asy_search_dirs: optional list of vendor `.asy` search dirs
+        title_mode: how to read the first line of a ``'cir'`` netlist
+            (``'deck'``, ``'fragment'`` or ``'guess'``)
     """
     if asy_search_dirs is None:
         asy_search_dirs = []
@@ -858,24 +905,21 @@ def info_text(src_text: str, src_fmt: str,
             if t.is_directive and '.subckt' in t.text.lower()
         )
     elif src_fmt == 'cir':
-        comp_types: Counter = Counter()
-        for line in src_text.split('\n'):
-            s = line.strip()
-            if s and s[0].isalpha() and not s.startswith('*') and not s.startswith('.'):
-                comp_types[s[0].upper()] += 1
+        cards = _netlist_cards(src_text, title_mode)
+        comp_types: Counter = Counter(card[0].upper() for card in cards if card[0] != '.')
         out['component_count'] = sum(comp_types.values())
         out['component_types'] = dict(comp_types)
-        out['subckt_blocks'] = src_text.lower().count('.subckt')
+        out['subckt_blocks'] = sum(bool(_SUBCKT_RE.match(card)) for card in cards)
 
     return out
 
 
-def _info_one(path: Path, asy_search_dirs: List[str]) -> dict:
+def _info_one(path: Path, asy_search_dirs: List[str], title_mode: str = 'guess') -> dict:
     """File-based wrapper around :func:`info_text` (used by the CLI)."""
     src_fmt = detect_format(path)
     if src_fmt is None:
         return {'path': str(path), 'error': f'unknown extension {path.suffix!r}'}
-    out = info_text(read_text(path), src_fmt, asy_search_dirs)
+    out = info_text(read_text(path), src_fmt, asy_search_dirs, title_mode)
     out['path'] = str(path)
     return out
 
@@ -890,7 +934,7 @@ def cmd_info(args) -> int:
             errors += 1
             continue
         try:
-            info = _info_one(inp, args.asy_dir)
+            info = _info_one(inp, args.asy_dir, args.title_mode)
             results.append(info)
         except Exception as e:
             print(f'error: {inp}: {type(e).__name__}: {e}', file=sys.stderr)

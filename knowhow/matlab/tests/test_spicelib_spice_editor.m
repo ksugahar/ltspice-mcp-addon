@@ -224,3 +224,13 @@ verifyTrue(t, task.wait(120));
 verifyEqual(t, task.value("XU1:R2"), "3k");
 verifyTrue(t, isfile(fullfile(t.TestData.Work, "editor_run.raw")));
 end
+
+function testValuesAreReadAsLTspiceReadsThem(t)
+% Measured with LTspice 26 as R values.
+cases = {"10u", 10e-6; "10" + char(181), 10e-6; "10" + char(956) + "F", 10e-6; "1mil", 25.4e-6; "4k7", 4700; ...
+    "4R7", 4.7; "1meg5", 1.5e6; "5m3", 5.3e-3; "1e3k", 1e6; "2.", 2; "1M", 1e-3; "1kohm", 1e3; "-.5n", -0.5e-9; "1f", 1e-15};
+for k = 1:size(cases, 1)
+    verifyEqual(t, ltspice.internal.engineeringNumber(cases{k, 1}), cases{k, 2}, cases{k, 1}, RelTol=1e-12);
+end
+verifyTrue(t, isnan(ltspice.internal.engineeringNumber("{R}")));
+end

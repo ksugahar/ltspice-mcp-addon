@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ltspice_mcp_addon.check_ssc import check_ssc_text
+from ltspice_mcp_addon.check_ssc import check_ssc_file, check_ssc_text
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ssc26"
 
@@ -90,3 +90,42 @@ def test_unrecorded_function_is_unverified_only() -> None:
     reply = check_ssc_text(".subckt dut a b\nB1 a b V=smoothstep(V(a))\n.ends dut\n")
     assert reply["outcome"] == "clean"
     assert [f["severity"] for f in reply["findings"]] == ["unverified"]
+
+
+def test_a_comment_line_alone_is_not_a_finding() -> None:
+    # Recorded: such a line converts cleanly; a comment after an element does not.
+    reply = check_ssc_text(".subckt dut a b\n; note\n  ; note\nR1 a b 1k\n.ends\n")
+    assert reply["outcome"] == "clean" and reply["findings"] == []
+    reply = check_ssc_text(".subckt dut a b\n; note\nR1 a b 1k ; note\n.ends\n")
+    assert [(f["rule"], f["line"]) for f in reply["findings"]] == [("semicolon-comment", 3)]
+
+
+def test_a_deck_without_subcircuit_is_an_error() -> None:
+    reply = check_ssc_text("* top\nR1 a b 1k\n.end\n")
+    assert reply["outcome"] == "error"
+    assert [f["rule"] for f in reply["findings"]] == ["no-subcircuit"]
+
+
+@pytest.mark.parametrize(
+    ("encoding", "mark", "outcome"),
+    [
+        ("utf-8", b"\xef\xbb\xbf", "not_converted"),
+        ("utf-16-le", b"\xff\xfe", "not_converted"),
+        ("utf-16-be", b"\xfe\xff", "not_converted"),
+        ("utf-16-le", b"", "error"),  # subcircuit2ssc finds no subcircuit in it
+        ("latin-1", b"", "not_converted"),
+    ],
+)
+def test_files_are_read_in_every_encoding(tmp_path, encoding, mark, outcome) -> None:
+    deck = tmp_path / "dut.cir"
+    deck.write_bytes(mark + ".subckt dut a b\nC1 a b 1\u00b5 Rser=1\n.ends\n".encode(encoding))
+    reply = check_ssc_file(deck)
+    assert reply["subcircuits"] == ["dut"]
+    assert reply["outcome"] == outcome
+    assert "instance-parameter" in [f["rule"] for f in reply["findings"]]
+
+
+def test_a_mark_in_text_is_skipped_and_nul_is_refused() -> None:
+    assert check_ssc_text("\ufeff.subckt dut a 0\nR1 a 0 1k\n.ends\n")["outcome"] == "error"
+    with pytest.raises(ValueError, match="NUL"):
+        check_ssc_text(".\0s\0u\0b\0")

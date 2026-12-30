@@ -9,7 +9,7 @@ The converter reads only ``.subckt`` blocks. Outcomes, worst first:
 
 | Outcome | Meaning | Recorded on |
 |---|---|---|
-| ``error`` | ``subcircuit2ssc`` stops; no file for the whole netlist | ``buf()``, ``inv()``, ``idt()``, ``sdt()``, ``absdelay()``, ``SINE(`` / ``sine(``, a ``VDMOS`` model, a port named ``0`` |
+| ``error`` | ``subcircuit2ssc`` stops; no file for the whole netlist | ``buf()``, ``inv()``, ``idt()``, ``sdt()``, ``absdelay()``, ``SINE(`` / ``sine(``, a ``VDMOS`` model, a port named ``0``, no ``.subckt`` block, a UTF-16 file without a byte order mark |
 | ``build_fail`` | converts, but ``ssc_build`` of the result fails | ``laplace=`` on E / G (read as a gain variable named ``laplace``) |
 | ``not_converted`` | converts and builds, without the listed part | instance parameters (``Rser``, ``Ipk``, ``tc``, ``noiseless``, ...), ``AC`` on a source, ideal-diode model parameters, ``T`` / ``A`` devices, a ``;`` comment |
 | ``clean`` | nothing found | |
@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
+
+from ltspice_knowhow._shared import decode_asc_bytes
 
 CONVERTER = "MATLAB subcircuit2ssc (Simscape Electrical 26.1)"
 OUTCOMES = ("error", "build_fail", "not_converted", "clean")
@@ -81,13 +84,15 @@ _PARAM_RE = re.compile(r"^([a-z_]\w*)\s*=", re.IGNORECASE)
 
 
 def _cards(netlist: str) -> list[_Card]:
-    """Join '+' continuations; drop blank and '*' lines; split a ';' comment."""
+    """Join '+' continuations; drop blank and comment lines; split a ';' comment."""
     cards: list[_Card] = []
     for number, raw in enumerate(netlist.splitlines(), start=1):
         stripped = raw.strip()
         if not stripped or stripped.startswith("*"):
             continue
         body, _, comment = stripped.partition(";")
+        if not body:
+            continue  # a line that is only a comment converts cleanly
         if stripped.startswith("+") and cards:
             cards[-1].text += " " + body[1:].strip()
             cards[-1].comment = cards[-1].comment or comment.strip()
@@ -326,6 +331,9 @@ def _element_findings(
 
 def check_ssc_text(netlist: str) -> dict[str, Any]:
     """Every finding on ``netlist`` and the outcome they predict."""
+    netlist = netlist.removeprefix("\ufeff")
+    if "\0" in netlist:
+        raise ValueError("the netlist holds NUL characters; give the decoded text or the file's path")
     cards = _cards(netlist)
     models = _models(cards)
     defined = frozenset(
@@ -380,6 +388,18 @@ def check_ssc_text(netlist: str) -> dict[str, Any]:
         if head.startswith(".") or not words:
             continue
         findings.extend(_element_findings(card, models, defined))
+    if not subcircuits:
+        findings.append(
+            Finding(
+                "no-subcircuit",
+                "error",
+                1,
+                "",
+                "There is no .subckt block; subcircuit2ssc stops because it finds no valid subcircuit.",
+                "Put the elements to convert in a .subckt ... .ends block.",
+                {"recorded": "MATLAB R2026a"},
+            )
+        )
     outcome = "clean"
     for finding in findings:
         candidate = _SEVERITY_OUTCOME.get(finding.severity)
@@ -394,11 +414,30 @@ def check_ssc_text(netlist: str) -> dict[str, Any]:
     }
 
 
+def check_ssc_file(path: Path) -> dict[str, Any]:
+    """``check_ssc_text`` on a file in any encoding LTspice netlists come in."""
+    raw = path.read_bytes()
+    report = check_ssc_text(decode_asc_bytes(raw))
+    if raw[1:2] == b"\0" or raw[:1] == b"\0":
+        finding = Finding(
+            "utf16-without-mark",
+            "error",
+            1,
+            "",
+            "The file is UTF-16 without a byte order mark; subcircuit2ssc finds no subcircuit in it and stops.",
+            "Save the netlist as UTF-8.",
+            {"recorded": "MATLAB R2026a"},
+        )
+        report["findings"].insert(0, asdict(finding))
+        report["outcome"] = "error"
+    return report
+
+
 DESCRIPTION = (
     "Before converting an LTspice subcircuit to Simscape with MATLAB's subcircuit2ssc "
     "(Simscape Electrical), say from the text what will happen, from behaviour recorded "
     "on MATLAB R2026a: outcome 'error' (the converter stops: buf(), inv(), idt(), sdt(), absdelay(), SINE, a VDMOS "
-    "model, a port named 0), 'build_fail' (converts but ssc_build fails: laplace= on E/G), "
+    "model, a port named 0, no .subckt block), 'build_fail' (converts but ssc_build fails: laplace= on E/G), "
     "'not_converted' (instance parameters such as Rser, AC on a source, ideal-diode "
     "parameters, T/A devices, ';' comments are left out) or 'clean', with one finding per "
     "line. Functions no recording covers are reported as unverified. Give the netlist text "

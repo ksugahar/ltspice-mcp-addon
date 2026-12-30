@@ -18,9 +18,6 @@ The initial 13-test run passed through Python's MATLAB Engine. Layout tests
 also exercise mixed float/double and complex records, CRLF, unsupported flags,
 truncation, extra bytes, and fail-loud transient state injection.
 
-Known boundaries: FastAccess and unrecognized RAW flags are rejected, not
-guessed. Offset is preserved as a header property, not automatically added to
-the time axis. Hierarchical inductor state reinjection is unsupported and
-raises instead of silently dropping currents. This change does not repair
-process lifecycle, dependency staging, SimRunner, or the per-step S-Function
-architecture; those remain separate review items.
+Known boundaries: FastAccess files are read; unrecognized RAW flags are
+rejected, not guessed. Offset is preserved as a header property, not
+automatically added to the time axis.

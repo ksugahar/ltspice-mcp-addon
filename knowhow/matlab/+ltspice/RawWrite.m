@@ -54,6 +54,9 @@ classdef RawWrite < handle
             elseif numel(trace.Data)~=numel(obj.Traces{1}.Data)
                 error("ltspice:TraceLength","The trace needs to be the same size as trace 0.");
             end
+            if obj.NumType~="complex"&&any(imag(trace.Data)~=0)
+                error("ltspice:RawTypeMismatch","Trace %s is complex, but the file stores %s data; use a complex ""frequency"" axis or numtype=""complex"".",trace.Name,obj.NumType);
+            end
             obj.Traces{end+1}=trace;
         end
         function trace=getTrace(obj,reference)
@@ -130,6 +133,11 @@ classdef RawWrite < handle
                 obj.Traces{1}=ltspice.Trace(axisTrace.Name,axisData,axisTrace.WhatType,axisTrace.NumericalType);
             elseif numel(obj.Traces{1}.Data)~=numel(otherAxis)
                 error("ltspice:RawAxisMismatch","The two instances should have the same size. To avoid this use ForceAxisAlignment=true.");
+            else
+                mine=real(obj.Traces{1}.Data(:)); theirs=real(otherAxis(:));
+                if any(abs(mine-theirs)>max(o.tolerance,1e-12*max(abs(mine))))
+                    error("ltspice:RawAxisMismatch","The two instances have the same size but different axis points. To merge them use ForceAxisAlignment=true.");
+                end
             end
             obj.Traces=[obj.Traces,incoming];
         end

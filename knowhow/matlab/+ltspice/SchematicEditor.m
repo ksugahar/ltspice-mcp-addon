@@ -754,11 +754,8 @@ elseif ~isempty(regexp(s,'^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$','once'))||any
 else, value=text; end
 end
 function value=localScanEng(text)
-s=lower(strtrim(char(text)));
-t=regexp(s,'^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(meg|[tgkmunpf])?','tokens','once');
-if isempty(t), error("ltspice:ValueNotNumeric","Cannot convert '%s' to a number",text); end
-value=str2double(t{1}); factor=struct('t',1e12,'g',1e9,'meg',1e6,'k',1e3,'m',1e-3,'u',1e-6,'n',1e-9,'p',1e-12,'f',1e-15);
-if numel(t)>1&&~isempty(t{2}), value=value*factor.(t{2}); end
+value=ltspice.internal.engineeringNumber(text);
+if isnan(value), error("ltspice:ValueNotNumeric","Cannot convert '%s' to a number",text); end
 end
 function s=localPairs(args)
 [keys,raw]=localPairsOrdered(args); s=struct();

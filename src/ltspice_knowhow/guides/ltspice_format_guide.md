@@ -54,8 +54,10 @@ terminal offsets below were measured for the built-in symbols.
 
 ## `.asc` file structure
 
-An `.asc` file is plain text (UTF-8, or UTF-16 LE as written by newer LTspice
-releases). The header is `Version 4` (or `Version 4.1`) followed by
+An `.asc` file is plain text: Latin-1, or UTF-16 LE without a byte order mark
+when it holds a character Latin-1 lacks. LTspice does not read UTF-8 sheets
+as such (`10µ` in UTF-8 becomes 10), and a sheet with a byte order mark gives
+no netlist. The header is `Version 4` (or `Version 4.1`) followed by
 `SHEET 1 <width> <height>`; 880x680, 1600x680 and 2844x1336 are typical sheet
 sizes.
 

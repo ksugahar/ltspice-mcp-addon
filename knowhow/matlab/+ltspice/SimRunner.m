@@ -5,7 +5,9 @@ classdef SimRunner < handle
     %   ltspice.RunTask; NETLIST is a file or an editor (SpiceEditor,
     %   AscEditor). R.run_now(NETLIST) runs in place of waiting and returns
     %   the RAW and log paths. Each run netlist is <stem>_<runno><ext> in
-    %   OutputFolder, or beside the source when OutputFolder is "".
+    %   OutputFolder, or beside the source when OutputFolder is "". Beside the
+    %   source, run numbers whose files exist already are skipped, and
+    %   cleanupFiles leaves files that were there before the run.
     %   Callbacks run in MATLAB when the runner or the task is polled
     %   (isAlive, wait, active_threads, wait_completion, tasks).
     properties
@@ -29,6 +31,8 @@ classdef SimRunner < handle
         RunCount (1,1) double = 0
         OkCount (1,1) double = 0
         FailCount (1,1) double = 0
+        MadeFiles (1,:) string = strings(1,0)   % files beside a source that this runner made
+        KeptFiles (1,:) string = strings(1,0)   % files beside a source that were there before
     end
     methods
         function obj=SimRunner(options)
@@ -162,11 +166,10 @@ classdef SimRunner < handle
             % Delete the netlists, logs and RAW files this runner's completed runs made.
             obj.updateCompleted();
             for k=1:numel(obj.CompletedTasks)
-                t=obj.CompletedTasks{k}; [folder,stem,ext]=fileparts(t.netlist_file);
-                files=[t.netlist_file,t.log_file,fullfile(folder,stem+".exe.log"),t.raw_file];
-                if any(lower(ext)==[".net",".asc"]), files=[files,fullfile(folder,stem+[".log.raw",".op.raw",".db"])]; end %#ok<AGROW>
-                if lower(ext)==".asc", files(end+1)=fullfile(folder,stem+".net"); end %#ok<AGROW>
-                for f=files, if strlength(f)>0&&isfile(f), delete(f); end, end
+                t=obj.CompletedTasks{k};
+                for f=localRunFiles(t.netlist_file)
+                    if isfile(f)&&~any(strcmpi(f,obj.KeptFiles)), delete(f); end
+                end
             end
         end
         function path=createNetlist(~,ascFile,varargin), path=ltspice.LTspice.createNetlist(ascFile,varargin{:}); end
@@ -253,21 +256,32 @@ classdef SimRunner < handle
             edits=struct('Name',{},'Value',{},'Type',{});
             if isobject(netlist)&&isprop(netlist,'circuit_file')&&ismethod(netlist,'saveNetlist')
                 source=string(netlist.circuit_file);
-                if strlength(runFilename)==0, runFilename=obj.runFileName(source); end
-                file=obj.placeBeside(source,runFilename);
+                file=obj.runFile(source,runFilename);
                 netlist.saveNetlist(file);
                 if isprop(netlist,'NetlistUpdates')&&~isempty(netlist.NetlistUpdates), edits=netlist.NetlistUpdates; end
                 obj.stageDependencies(source,file);
             elseif (isstring(netlist)||ischar(netlist))&&isfile(netlist)
                 source=string(java.io.File(char(netlist)).getCanonicalPath());
-                if strlength(runFilename)==0, runFilename=obj.runFileName(source); end
-                file=obj.placeBeside(source,runFilename);
+                file=obj.runFile(source,runFilename);
                 if ~strcmpi(file,source), copyfile(source,file,'f'); end
                 obj.stageDependencies(source,file);
             else
                 error("ltspice:NetlistRequired","netlist must be an existing file or an editor (SpiceEditor, AscEditor).");
             end
             file=string(java.io.File(char(file)).getAbsolutePath());
+        end
+        function file=runFile(obj,source,name)
+            % Path of the run netlist. Beside the source, existing files are not run files:
+            % their numbers are skipped, and those a given NAME reuses are kept by cleanupFiles.
+            given=strlength(name)>0; if ~given, name=obj.runFileName(source); end
+            file=localAbsolute(obj.placeBeside(source,name));
+            if ~strcmpi(localAbsolute(fileparts(file)),localAbsolute(fileparts(localAbsolute(source)))), return, end
+            while ~given&&any(isfile(localRunFiles(file)))
+                obj.RunCount=obj.RunCount+1; file=localAbsolute(obj.placeBeside(source,obj.runFileName(source)));
+            end
+            files=localRunFiles(file); there=isfile(files);
+            obj.KeptFiles=union(obj.KeptFiles,setdiff(files(there),obj.MadeFiles),"stable");
+            obj.MadeFiles=union(obj.MadeFiles,files(~there),"stable");
         end
         function name=runFileName(obj,source)
             [~,stem,ext]=fileparts(source); name=sprintf("%s_%d%s",stem,obj.RunCount,ext);
@@ -280,8 +294,9 @@ classdef SimRunner < handle
                 file=fullfile(fileparts(source),name);
             end
         end
-        function stageDependencies(~,source,file)
+        function stageDependencies(obj,source,file)
             % Copy the files a netlist includes when the run netlist sits in another folder.
+            % A copy that changed is replaced once the runs that may read it have ended.
             sourceFolder=string(java.io.File(char(fileparts(source))).getCanonicalPath());
             target=string(fileparts(file));
             if strcmpi(sourceFolder,string(java.io.File(char(target)).getCanonicalPath())), return, end
@@ -298,12 +313,31 @@ classdef SimRunner < handle
                 if strlength(relative)==0||startsWith(relative,".."), continue, end
                 destination=fullfile(target,relative); folder=fileparts(destination);
                 if ~isfolder(folder), mkdir(folder); end
-                if ~isfile(destination), copyfile(path,destination); end
+                if isfile(destination)
+                    if localSameContent(path,destination), continue, end
+                    while obj.activeThreads()>0, pause(0.05); end
+                end
+                copyfile(path,destination,'f');
             end
         end
     end
 end
 
+function path=localAbsolute(path), path=string(java.io.File(char(path)).getCanonicalPath()); end
+function files=localRunFiles(netlist)
+% Every file a run of NETLIST may write, the netlist first.
+[folder,stem,ext]=fileparts(netlist);
+files=[netlist,fullfile(folder,stem+[".raw",".log",".fail",".exe.log",".log.raw",".op.raw",".db"])];
+if lower(ext)==".asc", files(end+1)=fullfile(folder,stem+".net"); end
+end
+function same=localSameContent(a,b)
+da=dir(a); db=dir(b); same=da.bytes==db.bytes; if ~same, return, end
+same=isequal(localRead(a),localRead(b));
+end
+function bytes=localRead(path)
+f=fopen(path,'r'); if f<0, error("ltspice:Read","Cannot read %s",path); end
+c=onCleanup(@()fclose(f)); bytes=fread(f,Inf,'*uint8');
+end
 function o=localParse(args,spec)
 % Name-value pairs with MATLAB or spicelib names, e.g. WaitResource or wait_resource.
 names=fieldnames(spec); o=struct();
