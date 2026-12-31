@@ -28,13 +28,16 @@ SCHEMDRAW_TO_SPICE = {
     # Resistors (elm.Resistor() creates ResistorIEEE internally)
     'Resistor': 'R', 'ResistorIEEE': 'R', 'ResistorIEC': 'R',
     'Resistor2': 'R', 'ResistorVar': 'R',
+    'ResistorVarIEEE': 'R', 'ResistorVarIEC': 'R',
     # Capacitors
     'Capacitor': 'C', 'Capacitor2': 'C', 'CapacitorVar': 'C',
     'CapacitorTrim': 'C',
     # Inductors
     'Inductor': 'L', 'Inductor2': 'L',
     # Sources
-    'SourceV': 'V', 'BatteryCell': 'V', 'Battery': 'V',
+    'SourceV': 'V', 'SourceSin': 'V', 'SourcePulse': 'V', 'SourceSquare': 'V',
+    'SourceRamp': 'V', 'SourceTriangle': 'V',
+    'BatteryCell': 'V', 'Battery': 'V', 'BatteryDouble': 'V',
     'SourceI': 'I',
     # Diodes
     'Diode': 'D', 'Schottky': 'D', 'Zener': 'D', 'LED': 'D',
@@ -78,6 +81,13 @@ NON_COMPONENT_TYPES = {
 
 # Line系要素（ノード接続のみ、コンポーネントではない）
 LINE_TYPES = {'Line', 'Arrow', 'LineDot', 'Wire'}
+
+
+# Sources drawn with the plus sign at ``end``. A battery has its long plate at
+# ``start``, and the arrow of a current source runs from ``start`` to ``end``,
+# as the current in SPICE does from the first node to the second.
+PLUS_AT_END = {'SourceV', 'SourceSin', 'SourcePulse', 'SourceSquare', 'SourceRamp',
+               'SourceTriangle', 'SourceControlledV'}
 
 
 # =============================================================================
@@ -162,6 +172,12 @@ def _label_texts(element) -> List[str]:
         texts.extend(str(item) for item in (label if isinstance(label, (list, tuple)) else [label])
                      if item)
     return texts
+
+
+def _two_terminal(element) -> bool:
+    """Whether an element is a part between two points, not a wire."""
+    from schemdraw.elements import Element2Term, Line
+    return isinstance(element, Element2Term) and not isinstance(element, Line)
 
 
 def _is_part(element) -> bool:
@@ -266,6 +282,8 @@ class SchemdrawToCir:
         # replace the parts derived from the drawing.
         self.complete = False
         self.remarks: List[str] = []
+        # Drawn parts this converter has no SPICE element for.
+        self.unread: List[str] = []
         # A part's name in spice_lines -> its name in the drawing.
         self.drawn_as: Dict[str, str] = {}
         # タイトル
@@ -281,6 +299,7 @@ class SchemdrawToCir:
         self.cards = []
         self.complete = False
         self.remarks = []
+        self.unread = []
         self.drawn_as = {}
         self.title = ''
 
@@ -443,6 +462,8 @@ class SchemdrawToCir:
         # SPICEプレフィクスを取得
         prefix = SCHEMDRAW_TO_SPICE.get(type_name)
         if prefix is None:
+            if _two_terminal(elem):
+                self.unread.append(type_name)
             return
 
         # ラベルから名前と値を抽出
@@ -504,13 +525,12 @@ class SchemdrawToCir:
             node_start = self._get_node(start_pos)
             node_end = self._get_node(end_pos)
 
+            if type_name in PLUS_AT_END:
+                node_start, node_end = node_end, node_start
             if prefix in ('V', 'I'):
-                # schemdraw convention: current flows from end(+) to start(-)
-                node_pos = node_end
-                node_neg = node_start
                 val_str = value if value else 'DC 1'
                 self.spice_lines.append(
-                    f"{comp_name} {node_pos} {node_neg} {val_str}")
+                    f"{comp_name} {node_start} {node_end} {val_str}")
             elif prefix in ('E', 'G'):
                 val_str = value if value else '1'
                 self.spice_lines.append(
@@ -684,6 +704,8 @@ class SchemdrawToCir:
                          for name in (line.split()[0] for line in self.spice_lines)
                          if not known & {name.casefold(), self.drawn_as.get(name)})
         else:
+            lines.extend(f'* WARNING: {kind} has no SPICE element here: '
+                         'it is missing from this netlist' for kind in self.unread)
             lines.extend(self.spice_lines)
         lines.extend(self.cards)
         lines.append('.end')

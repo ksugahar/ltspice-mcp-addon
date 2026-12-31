@@ -1,78 +1,93 @@
-# schemdraw <-> LTspice guide
+# schemdraw <-> SPICE and LTspice guide
 
 Notes on drawing circuits with [schemdraw](https://schemdraw.readthedocs.io/)
-and converting them to LTspice `.asc` with
-`ltspice_knowhow.parser.schemdraw_to_ltspice`. For schemdraw's own API and element
-catalog, read the schemdraw documentation; this page covers only what matters
-for conversion.
-
-## Coordinate conversion
-
-| | schemdraw | LTspice |
-|---|---|---|
-| Y axis | up | down |
-| Units | abstract (default element length 3) | schematic units, 16-unit grid |
-
-`SchemdrawToLTSpice(scale=64, y_offset=192)` maps a schemdraw point
-`(sx, sy)` to
-
-```text
-lx = sx * scale
-ly = 2 * y_offset - sy * scale
-```
-
-and snaps both to the 16-unit grid. With the defaults, schemdraw `(0, 0)`
-lands at LTspice `(0, 384)` and `(0, 3)` at `(0, 192)`.
-
-## Direction -> rotation
-
-`get_rotation_from_direction(start, end)` compares `|dx|` and `|dy|`:
-
-| schemdraw direction | LTspice rotation |
-|---|---|
-| right (`dx > 0`) | R90 |
-| left (`dx < 0`) | R270 |
-| down (`dy < 0`) | R0 |
-| up (`dy > 0`) | R180 |
-
-R0 is the vertical symbol with terminal 1 on top, so an element drawn
-downward (start above end) is R0. The R90 anchor sits on the right terminal;
-the converter accounts for this through the anchor tables in
-`ltspice_format_guide.md`.
+and converting them to a netlist or an LTspice `.asc` sheet. For schemdraw's
+own API and element catalog, read the schemdraw documentation; this page
+covers only what matters for conversion.
 
 ## Converter API
 
-```python
-from ltspice_knowhow.parser.schemdraw_to_ltspice import (
-    SchemdrawToLTSpice,
-    convert_schemdraw_element,
-)
+A drawing becomes a netlist first, and the netlist becomes a sheet:
 
-conv = SchemdrawToLTSpice()
-conv.add_current_source("I1", "AC 1", (0, 0), (0, 3))
-conv.add_resistor("R1", 1e3, (0, 3), (3, 3))
-conv.add_capacitor("C1", 1e-6, (3, 3), (3, 0))
-conv.add_wire((0, 0), (3, 0))
-conv.add_ground((0, 0))
-conv.add_label((3, 3), "out", is_output=True)
-conv.add_spice_directive(0, 512, ".ac dec 100 1 100k")
-asc_text = conv.generate_asc(sheet_width=1600, sheet_height=680)
+```python
+from ltspice_knowhow.conversion import netlist_to_asc, schemdraw_to_netlist
+
+script = """
+import schemdraw
+import schemdraw.elements as elm
+
+with schemdraw.Drawing(show=False) as d:
+    elm.SourceV().up().label('V1 AC 1')
+    elm.Resistor().right().label('R1 1k')
+    elm.Capacitor().down().label('C1 1u')
+    elm.Line().left()
+    elm.Ground()
+    elm.Label().at((0, 5)).label('.ac dec 20 1 100k')
+"""
+netlist = schemdraw_to_netlist(script, "rc")
+asc_text = netlist_to_asc(netlist)
 ```
 
-- Passive parts take float values (`1e3`); sources take strings (`"AC 1"`).
-- For sources, `start` is the negative terminal and `end` the positive one.
-- `convert_schemdraw_element(conv, element, name, value)` reads
-  `element.absanchors['start'|'end']` from a placed schemdraw element and
-  dispatches on its class name (`Resistor`, `Inductor`/`Inductor2`,
-  `Capacitor`/`Capacitor2`, `SourceI`, `SourceV`, `Line`).
-- Zero-length wires and exact duplicates (same endpoints in the same order)
-  are dropped; values are formatted with SPICE
-  suffixes (`1k`, `1u`, `1Meg`).
+`netlist` is:
 
-For netlist-level conversion use `ltspice_knowhow.conversion`
-(`netlist_to_schemdraw`, `schemdraw_to_netlist`, `netlist_to_asc`,
-`asc_to_netlist`), and compare results with `ltspice_knowhow.topology` signatures
-rather than by node names.
+```text
+* rc
+V1 1 0 AC 1
+R1 1 2 1k
+C1 2 0 1u
+.ac dec 20 1 100k
+.end
+```
+
+- `schemdraw_to_netlist(script, title)` runs the script and reads its last
+  drawing. Run only scripts you trust.
+- `ltspice_knowhow.parser.schemdraw_to_cir.schemdraw_to_cir(drawing, title)`
+  reads a `schemdraw.Drawing` object you already have; it is a short form of
+  `SchemdrawToCir().convert(drawing, title)`.
+- `netlist_to_schemdraw(netlist, name)` writes a drawing script. The script
+  carries the whole netlist in hidden labels, so converting it back returns
+  the same elements and node names.
+- Compare results with `ltspice_knowhow.topology` signatures rather than by
+  node names.
+
+## What is read from a drawing
+
+Points at the same place, or joined by lines, are one node; `elm.Ground()`
+makes it node `0`. The other nodes are numbered, and net names written in
+visible labels are not kept.
+
+| schemdraw element | Line | First node |
+|---|---|---|
+| `Resistor`, `Capacitor`, `Inductor`, `Inductor2` and their variable forms | R / C / L | `start` |
+| `Diode`, `Schottky`, `Zener`, `LED` | D | `start` (anode) |
+| `SourceV`, `SourceSin`, `SourcePulse`, `SourceSquare`, `SourceRamp`, `SourceTriangle` | V | `end` (drawn `+`) |
+| `BatteryCell`, `Battery`, `BatteryDouble` | V | `start` (long plate) |
+| `SourceI` | I | `start` (the arrow is the current through the source) |
+| `BjtNpn`, `BjtPnp` | Q | collector, base, emitter |
+| `NFet`, `PFet` | M | drain, gate, source; the body is tied to the source |
+| `JFetN`, `JFetP` | J | drain, gate, source |
+| `Opamp` | X | `in1`, `in2`, `out` |
+
+So `elm.SourceI().up()` from ground drives its current into the upper node:
+`I1 0 1 ...`. The waveform drawn on a source is only a picture; write the
+value, such as `SINE(0 1 1k)`, in its label. Another part between two points
+(`Fuse`, `Crystal`, ...) is left out and named in a `* WARNING:` line.
+
+## Labels
+
+- Name and value in one label, `'R1 1k'`, or in two:
+  `.label('R7').label('2k', loc='bottom')`. A part without a name is
+  numbered.
+- Without a value, R, C and L get `1` and a V or I source gets `DC 1`.
+- Values are copied as written, so use SPICE suffixes (`1k`, `1u`, `1Meg`).
+- A directive such as `.tran 10m` goes in a label of its own, one per line.
+
+## Coordinates in generated drawings
+
+`netlist_to_schemdraw` draws the layout of `netlist_to_asc` with 1 schemdraw
+unit = 32 LTspice units and the Y axis turned (up in schemdraw, down in
+LTspice). In the other direction only the connections are used:
+`netlist_to_asc` lays the circuit out anew.
 
 ## Pitfalls when drawing for conversion
 
@@ -90,8 +105,5 @@ rather than by node names.
 6. Branch with `d.push()` / `d.pop()` (or `with d.hold():`): put an
    `elm.Dot()` on the junction, push, draw the branch, pop, and continue on
    the main path. Parallel parts and pi/T networks follow this pattern.
-7. Sources default to a vertical direction, while passives default to the
-   right; set the direction explicitly so that the rotation mapping above is
-   predictable.
-8. Keep the sheet height large enough for every component: 400-680 suffices
-   for small circuits.
+7. Set the direction of every part explicitly; it decides which node of a
+   source or a diode comes first.

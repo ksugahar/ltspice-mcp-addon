@@ -4,53 +4,41 @@ Working notes for programmatic `.asc` generation and `.cir` <-> `.asc`
 conversion. Coordinates are LTspice schematic units ("pixels"); the
 schematic grid is 16 units.
 
-## Symbol anchor points
+## Symbol pin positions
 
-`sym(x, y)` is the placement coordinate written on the `SYMBOL` line. The
-terminal offsets below were measured for the built-in symbols.
+`(x, y)` is the placement coordinate written on the `SYMBOL` line; the pins
+are where wires must end. The first pin is the first node of the element: `+`
+of `voltage`, the anode of `diode`, and the tail of the arrow of `current`.
 
-### Resistor (`res`) and capacitor (`cap`)
+| Symbol | Rotation | First pin | Second pin |
+|---|---|---|---|
+| `res`, `ind`, `ind2` | R0 | `(x+16, y+16)` | `(x+16, y+96)` |
+| `res`, `ind`, `ind2` | R90 | `(x-16, y+16)` | `(x-96, y+16)` |
+| `res`, `ind`, `ind2` | R180 | `(x-16, y-16)` | `(x-16, y-96)` |
+| `res`, `ind`, `ind2` | R270 | `(x+16, y-16)` | `(x+96, y-16)` |
+| `cap`, `diode` | R0 | `(x+16, y)` | `(x+16, y+64)` |
+| `cap`, `diode` | R90 | `(x, y+16)` | `(x-64, y+16)` |
+| `cap`, `diode` | R180 | `(x-16, y)` | `(x-16, y-64)` |
+| `cap`, `diode` | R270 | `(x, y-16)` | `(x+64, y-16)` |
+| `voltage` | R0 | `(x, y+16)` | `(x, y+96)` |
+| `voltage` | R90 | `(x-16, y)` | `(x-96, y)` |
+| `voltage` | R180 | `(x, y-16)` | `(x, y-96)` |
+| `voltage` | R270 | `(x+16, y)` | `(x+96, y)` |
+| `current` | R0 | `(x, y)` | `(x, y+80)` |
+| `current` | R90 | `(x, y)` | `(x-80, y)` |
+| `current` | R180 | `(x, y)` | `(x, y-80)` |
+| `current` | R270 | `(x, y)` | `(x+80, y)` |
 
-| Rotation | Terminal positions |
-|---|---|
-| R0 (vertical) | upper `(x+16, y)`, lower `(x+16, y+64)` |
-| R90 (horizontal) | left `(x-64, y+16)`, right `(x, y+16)` — the anchor sits on the **right** terminal side |
-| R180 | lower `(x+16, y+64)`, upper `(x+16, y)` |
-| R270 | right `(x+64, y+16)`, left `(x, y+16)` |
-
-### Inductor (`ind`)
-
-| Rotation | Terminal positions |
-|---|---|
-| R0 (vertical) | upper `(x+16, y-16)`, lower `(x+16, y+96)` |
-| R90 (horizontal) | left `(x-96, y+16)`, right `(x, y+16)` — anchor on the right terminal side |
-| R180 | upper `(x+16, y+112)`, lower `(x+16, y)` |
-| R270 | right `(x+96, y+16)`, left `(x, y+16)` |
-
-### Sources
-
-| Symbol | Rotation | Terminal positions |
-|---|---|---|
-| `current` | R0 | upper `(x+16, y)`, lower `(x+16, y+96)` |
-| `current` | R180 | upper `(x, y-64)`, lower `(x, y+64)` |
-| `voltage` | R0 | `+` `(x, y)`, `-` `(x, y+96)` |
-| `voltage` | R180 | `+` `(x, y+96)`, `-` `(x, y)` |
-
-### Symbol sizes (width x height)
-
-| Symbol | R0 | R90 / R180 |
-|---|---|---|
-| `res` | 32x64 | 64x32 |
-| `ind` | 32x112 | 112x32 |
-| `cap` | 32x64 | 64x32 |
-| `current` | 32x96 | 32x96 (R180) |
-| `voltage` | 32x96 | 32x96 (R180) |
+Rotation turns a pin offset clockwise: `(dx, dy)` at R0 is `(-dy, dx)` at
+R90, `(-dx, -dy)` at R180 and `(dy, -dx)` at R270. The mirrored forms `M0` to
+`M270` negate the x offset after the rotation. Read the pins of any other
+symbol from the `PIN` lines of its `.asy` file.
 
 ### Coordinate system
 
 - The LTspice Y axis points **down** (schemdraw's points up).
 - Snap every coordinate to the nearest multiple of 16.
-- The converter in this package uses 1 schemdraw unit = 64 LTspice units.
+- Drawings from `netlist_to_schemdraw` use 1 schemdraw unit = 32 LTspice units.
 
 ## `.asc` file structure
 
@@ -84,10 +72,8 @@ sizes.
 
 `WINDOW <num> x y <alignment> <size>`
 : Placement of a displayed attribute of the preceding `SYMBOL`. `num` is
-  0 = InstName, 3 = Value, 123 = Value2/SpiceLine, 39 = SpiceLine2. Size 0
-  hides the text. The converter writes `WINDOW 0 0 56 VBottom 2` /
-  `WINDOW 3 32 56 VTop 2` for R90 resistors and `WINDOW 0 24 80 Left 2` /
-  `WINDOW 3 24 0 Left 2` for R180 current sources.
+  0 = InstName, 3 = Value, 123 = Value2/SpiceLine, 39 = SpiceLine2. The alignment
+  `Invisible` hides the text.
 
 `SYMATTR <attribute> <value>`
 : Attribute of the preceding `SYMBOL`, after its `WINDOW` lines: `InstName`,
@@ -110,32 +96,49 @@ but writers that follow it produce diffs that are easy to review.
 
 ### Minimal example (RC low-pass written by the converter)
 
+From the netlist
+
+```text
+* RC low-pass
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 1u
+.ac dec 20 1 100k
+.end
+```
+
+`netlist_to_asc` writes
+
 ```text
 Version 4
-SHEET 1 1600 680
-WIRE 0 192 0 384
-WIRE 0 192 128 192
-WIRE 128 192 192 192
-WIRE 192 192 192 256
-WIRE 192 256 192 384
-WIRE 192 384 0 384
-FLAG 0 384 0
-FLAG 192 192 out
-IOPIN 192 192 Out
-SYMBOL current 0 320 R180
-WINDOW 0 24 80 Left 2
-WINDOW 3 24 0 Left 2
-SYMATTR InstName I1
+SHEET 1 880 680
+WIRE 32 176 32 192
+WIRE 176 176 176 192
+WIRE 32 48 32 96
+WIRE 32 48 64 48
+WIRE 144 48 176 48
+WIRE 176 48 176 112
+WIRE 176 48 192 48
+FLAG 32 192 0
+FLAG 176 192 0
+FLAG 48 48 in
+FLAG 192 48 out
+SYMBOL voltage 32 80 R0
+WINDOW 0 42 42 Left 2
+WINDOW 3 42 70 Left 2
+SYMATTR InstName V1
 SYMATTR Value AC 1
-SYMBOL res 192 176 R90
-WINDOW 0 0 56 VBottom 2
-WINDOW 3 32 56 VTop 2
+SYMBOL res 48 64 R270
+WINDOW 0 50 38 VRight 2
+WINDOW 3 -18 38 VRight 2
 SYMATTR InstName R1
 SYMATTR Value 1k
-SYMBOL cap 176 192 R0
+SYMBOL cap 160 112 R0
+WINDOW 0 42 18 Left 2
+WINDOW 3 42 46 Left 2
 SYMATTR InstName C1
 SYMATTR Value 1u
-TEXT 0 512 Left 2 !.ac dec 100 1 100k
+TEXT 0 272 Left 2 !.ac dec 20 1 100k
 ```
 
 ## SPICE netlist (`.cir` / `.net` / `.sp`)
@@ -168,8 +171,8 @@ Source specifications: `DC` value, `AC mag [phase]`,
 
 Common directives: `.tran`, `.ac dec|oct|lin n fstart fstop`, `.dc`, `.op`,
 `.noise`, `.param`, `.step`, `.meas`, `.include` / `.lib`, `.model`,
-`.subckt ... .ends`, `.end`. `ltspice_knowhow.ltspice_dialect` explains the
-LTspice-specific semantics of these directives.
+`.subckt ... .ends`, `.end`. For their LTspice-specific
+semantics, read the LTspice help.
 
 ## Mapping netlist elements to `.asc`
 
@@ -192,7 +195,7 @@ A `.cir` -> `.asc` converter needs a placement strategy:
 2. Place ground at the bottom, sources on the left, outputs on the right, and
    internal nodes so that crossings stay few.
 3. Choose each component's rotation from its terminal positions and compute
-   the `SYMBOL` coordinate from the anchor tables above.
+   the `SYMBOL` coordinate from the pin table above.
 4. Draw wires from terminals to node points.
 5. Add `FLAG 0` for ground and named `FLAG`s for every user-named node, so
    that a round trip recovers node names rather than LTspice's `N00x`
